@@ -17,7 +17,6 @@ jobs:
     env:
       ANDROID_NDK_VERSION: "29.0.14206865"
       ANDROID_BUILD_TOOLS_VERSION: "36.1.0"
-      ANDROID_COMPILE_SDK: "37"
       OBOE_VERSION: "1.11.2"
 
     steps:
@@ -35,19 +34,19 @@ jobs:
           cache: true
           pub-cache: true
 
-      - name: Configure NDK r29, Build-Tools 36.1.0 & Android 37 SDK
+      - name: Configure NDK r29 & Build-Tools 36.1.0 for 16KB Native Assets
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           NDK_DIR="$SDK_ROOT/ndk/$ANDROID_NDK_VERSION"
           BT_DIR="$SDK_ROOT/build-tools/$ANDROID_BUILD_TOOLS_VERSION"
-          PLAT_DIR="$SDK_ROOT/platforms/android-$ANDROID_COMPILE_SDK"
 
-          if [ ! -d "$NDK_DIR" ] || [ ! -d "$BT_DIR" ] || [ ! -d "$PLAT_DIR" ]; then
-            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-            [ ! -d "$NDK_DIR" ] && "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$ANDROID_NDK_VERSION"
-            [ ! -d "$BT_DIR" ] && "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "build-tools;$ANDROID_BUILD_TOOLS_VERSION"
-            [ ! -d "$PLAT_DIR" ] && "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-$ANDROID_COMPILE_SDK"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          if [ ! -d "$NDK_DIR" ]; then
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$ANDROID_NDK_VERSION"
+          fi
+          if [ ! -d "$BT_DIR" ]; then
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "build-tools;$ANDROID_BUILD_TOOLS_VERSION"
           fi
 
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
