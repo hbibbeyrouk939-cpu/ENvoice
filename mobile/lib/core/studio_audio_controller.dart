@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -222,7 +221,8 @@ final class StudioAudioController extends ChangeNotifier {
     _lastError = null;
 
     try {
-      final dynamic picked = await FilePicker.platform.pickFiles(
+      final dynamic picker = FilePicker;
+      final dynamic picked = await picker.pickFiles(
         type: FileType.custom,
         allowedExtensions: const <String>[
           'wav',
