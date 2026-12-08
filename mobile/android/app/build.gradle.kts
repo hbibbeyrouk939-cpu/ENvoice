@@ -18,7 +18,7 @@ val isSplitPerAbi = project.findProperty("split-per-abi")?.toString()?.toBoolean
 
 android {
     namespace = "com.ateliervoice.studio"
-    compileSdk = 36
+    compileSdk = 37
     buildToolsVersion = "36.1.0"
     ndkVersion = "29.0.14206865"
 
