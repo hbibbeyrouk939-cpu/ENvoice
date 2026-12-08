@@ -222,7 +222,7 @@ final class StudioAudioController extends ChangeNotifier {
     _lastError = null;
 
     try {
-      final picked = await FilePicker.platform.pickFiles(
+      final dynamic picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: const <String>[
           'wav',
@@ -236,16 +236,21 @@ final class StudioAudioController extends ChangeNotifier {
           'mkv',
         ],
       );
-      if (picked == null || picked.files.isEmpty) {
+      if (picked == null) {
         return false;
       }
-      final String? pickedPath = picked.files.single.path;
+      final dynamic filesObj = picked.files;
+      if (filesObj == null || (filesObj as List<dynamic>).isEmpty) {
+        return false;
+      }
+      final String? pickedPath = (filesObj.first as dynamic).path as String?;
       if (pickedPath == null || pickedPath.isEmpty) {
         _lastError = 'Could not resolve local file path from picker.';
         _safeNotify();
         return false;
       }
-      return await importMediaFromPath(pickedPath);
+      final bool ok = await importMediaFromPath(pickedPath);
+      return ok;
     } on Object catch (exc) {
       _lastError = 'File picker error: $exc';
       _safeNotify();
