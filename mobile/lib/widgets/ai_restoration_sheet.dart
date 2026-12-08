@@ -153,7 +153,8 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
   Future<void> _pickReferenceTrack() async {
     await HapticFeedback.selectionClick();
     try {
-      final dynamic picked = await FilePicker.platform.pickFiles(
+      final dynamic picker = FilePicker;
+      final dynamic picked = await picker.pickFiles(
         type: FileType.custom,
         allowedExtensions: const <String>[
           'wav',
@@ -167,11 +168,15 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
       if (!mounted || picked == null) {
         return;
       }
-      final dynamic filesObj = picked.files;
-      if (filesObj == null || (filesObj as List<dynamic>).isEmpty) {
+      final Object? rawFiles = picked.files;
+      if (rawFiles is! List<Object?> || rawFiles.isEmpty) {
         return;
       }
-      final String? path = (filesObj.first as dynamic).path as String?;
+      final Object? firstItem = rawFiles.first;
+      if (firstItem == null) {
+        return;
+      }
+      final String? path = (firstItem as dynamic).path as String?;
       if (path != null && path.isNotEmpty) {
         setState(() {
           _referencePath = path;
