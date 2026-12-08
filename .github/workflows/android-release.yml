@@ -1,0 +1,134 @@
+name: ENvoice — Android ARM64 Release APK
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/android-release.yml'
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: mobile
+    env:
+      ANDROID_NDK_VERSION: "29.0.14206865"
+      ANDROID_BUILD_TOOLS_VERSION: "36.1.0"
+      OBOE_VERSION: "1.11.2"
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.0'
+          cache: true
+          pub-cache: true
+
+      - name: Configure NDK r29 & Build-Tools 36.1.0 for 16KB Native Assets
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          NDK_DIR="$SDK_ROOT/ndk/$ANDROID_NDK_VERSION"
+          BT_DIR="$SDK_ROOT/build-tools/$ANDROID_BUILD_TOOLS_VERSION"
+
+          if [ ! -d "$NDK_DIR" ] || [ ! -d "$BT_DIR" ]; then
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+            [ ! -d "$NDK_DIR" ] && "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$ANDROID_NDK_VERSION"
+            [ ! -d "$BT_DIR" ] && "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "build-tools;$ANDROID_BUILD_TOOLS_VERSION"
+          fi
+
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Ensure Gradle Wrapper 8.11.1 (Zero Binary Commit Required)
+        run: |
+          set -euo pipefail
+          if [ ! -f android/gradlew ] || [ ! -f android/gradle/wrapper/gradle-wrapper.jar ]; then
+            echo "Bootstrapping Gradle 8.11.1 wrapper in mobile/android..."
+            (cd android && gradle wrapper --gradle-version 8.11.1 --distribution-type all)
+          fi
+          chmod +x android/gradlew
+
+      - name: Generate ENvoice Android Launcher Icons from Branding Logo
+        run: |
+          set -euo pipefail
+          mkdir -p assets/branding
+          if [ -f assets/branding/atelier_logo.png ]; then
+            python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow
+            python3 tools/generate_android_icons.py
+          else
+            echo "INFO: assets/branding/atelier_logo.png not found yet; using XML fallback icon."
+          fi
+
+      - name: Fetch Google Oboe 1.11.2 Sources (16KB-Aligned Android Audio)
+        run: |
+          set -euo pipefail
+          OBOE_DIR="native/third_party/oboe"
+          if [ ! -f "$OBOE_DIR/include/oboe/Oboe.h" ]; then
+            rm -rf "$OBOE_DIR"
+            mkdir -p native/third_party
+            git clone --depth 1 --branch "$OBOE_VERSION" https://github.com/google/oboe.git "$OBOE_DIR"
+          fi
+          test -f "$OBOE_DIR/include/oboe/Oboe.h"
+
+      - name: Fetch Dependencies & Run Strict Static Analysis
+        run: |
+          flutter pub get
+          flutter analyze --fatal-infos
+
+      - name: Build ARM64 Release APK (with Dart Build Hooks C++20 DSP + Oboe 1.11.2)
+        run: |
+          flutter build apk --release \
+            --target-platform android-arm64 \
+            --split-per-abi
+
+      - name: Verify 16KB ELF & Zip Alignment Gate (Android 15+ Compliance)
+        run: |
+          set -euo pipefail
+          APK="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          test -f "$APK"
+
+          APK_BYTES=$(stat -c%s "$APK")
+          APK_MB=$(awk "BEGIN {printf \"%.2f\", $APK_BYTES / 1048576}")
+          echo "Built ENvoice APK size: ${APK_MB} MB ($APK_BYTES bytes)"
+
+          "$ANDROID_SDK_ROOT/build-tools/$ANDROID_BUILD_TOOLS_VERSION/zipalign" -c -P 16 -v 4 "$APK"
+
+          rm -rf /tmp/apk_check && mkdir -p /tmp/apk_check
+          unzip -q "$APK" "lib/arm64-v8a/*.so" -d /tmp/apk_check
+
+          test -f /tmp/apk_check/lib/arm64-v8a/libatelier_dsp.so
+
+          OBJDUMP="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
+          for so in /tmp/apk_check/lib/arm64-v8a/*.so; do
+            echo "Checking 16KB ELF alignment: $so"
+            LOAD_LINES=$("$OBJDUMP" -p "$so" | grep "LOAD" || true)
+            if [ -z "$LOAD_LINES" ]; then
+              echo "FAIL: No LOAD segments found in $so"
+              exit 1
+            fi
+            if echo "$LOAD_LINES" | grep -qv "2\*\*14"; then
+              echo "FAIL 16KB alignment in $so:"
+              echo "$LOAD_LINES"
+              exit 1
+            fi
+          done
+          echo "PASS: All arm64-v8a native libraries passed 16KB (2**14) alignment gate."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: envoice-arm64-release-apk
+          path: mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          retention-days: 14

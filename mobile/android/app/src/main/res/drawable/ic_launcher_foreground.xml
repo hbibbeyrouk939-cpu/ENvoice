@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist studio waveform bars inside adaptive safe zone -->
+    <path
+        android:fillColor="#E89B3C"
+        android:pathData="M34,46 L38,46 L38,62 L34,62 Z" />
+    <path
+        android:fillColor="#E89B3C"
+        android:pathData="M43,36 L47,36 L47,72 L43,72 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M52,28 L56,28 L56,80 L52,80 Z" />
+    <path
+        android:fillColor="#E89B3C"
+        android:pathData="M61,36 L65,36 L65,72 L61,72 Z" />
+    <path
+        android:fillColor="#E89B3C"
+        android:pathData="M70,46 L74,46 L74,62 L70,62 Z" />
+</vector>
