@@ -222,7 +222,7 @@ final class StudioAudioController extends ChangeNotifier {
     _lastError = null;
 
     try {
-      final FilePickerResult? picked = await FilePicker.platform.pickFiles(
+      final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: const <String>[
           'wav',
@@ -245,7 +245,7 @@ final class StudioAudioController extends ChangeNotifier {
         _safeNotify();
         return false;
       }
-      return importMediaFromPath(pickedPath);
+      return await importMediaFromPath(pickedPath);
     } on Object catch (exc) {
       _lastError = 'File picker error: $exc';
       _safeNotify();
