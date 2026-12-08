@@ -153,7 +153,7 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
   Future<void> _pickReferenceTrack() async {
     await HapticFeedback.selectionClick();
     try {
-      final FilePickerResult? picked = await FilePicker.platform.pickFiles(
+      final dynamic picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: const <String>[
           'wav',
@@ -164,10 +164,14 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
           'ogg',
         ],
       );
-      if (!mounted || picked == null || picked.files.isEmpty) {
+      if (!mounted || picked == null) {
         return;
       }
-      final String? path = picked.files.single.path;
+      final dynamic filesObj = picked.files;
+      if (filesObj == null || (filesObj as List<dynamic>).isEmpty) {
+        return;
+      }
+      final String? path = (filesObj.first as dynamic).path as String?;
       if (path != null && path.isNotEmpty) {
         setState(() {
           _referencePath = path;
@@ -384,16 +388,16 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final AtelierPalette p = context.atelier;
+    final AtelierPalette palette = context.atelier;
     final double bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     return Container(
       margin: EdgeInsets.only(bottom: bottomInset),
       decoration: BoxDecoration(
-        color: p.surface,
+        color: palette.surface,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
         border: Border(
-          top: BorderSide(color: p.goldHairlineStrong, width: 1.2),
+          top: BorderSide(color: palette.goldHairlineStrong, width: 1.2),
         ),
       ),
       child: ConstrainedBox(
@@ -410,30 +414,30 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
                   width: 42,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: p.goldHairlineStrong,
+                    color: palette.goldHairlineStrong,
                     borderRadius: BorderRadius.circular(999),
                   ),
                 ),
               ),
               const SizedBox(height: 14),
-              _buildHeader(p),
+              _buildHeader(palette),
               const SizedBox(height: 14),
-              _buildConnectionCard(p),
+              _buildConnectionCard(palette),
               const SizedBox(height: 12),
               if (_errorText != null) ...<Widget>[
-                _buildErrorBox(p, _errorText!),
+                _buildErrorBox(palette, _errorText!),
                 const SizedBox(height: 12),
               ],
               if (_isRunning || _phase == _AiRunPhase.completed) ...<Widget>[
-                _buildProgressCard(p),
+                _buildProgressCard(palette),
                 const SizedBox(height: 14),
               ] else ...<Widget>[
-                _buildReferenceCard(p),
+                _buildReferenceCard(palette),
                 const SizedBox(height: 12),
-                _buildPipelineOptionsCard(p),
+                _buildPipelineOptionsCard(palette),
                 const SizedBox(height: 16),
               ],
-              _buildFooterActions(p),
+              _buildFooterActions(palette),
             ],
           ),
         ),
