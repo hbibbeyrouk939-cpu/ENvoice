@@ -55,6 +55,9 @@ jobs:
       - name: Ensure Gradle Wrapper 8.11.1 (Zero Binary Commit Required)
         run: |
           set -euo pipefail
+          flutter pub get
+          FLUTTER_SDK="${FLUTTER_ROOT:-$(dirname "$(dirname "$(command -v flutter)")")}"
+          printf "sdk.dir=%s\nflutter.sdk=%s\n" "$ANDROID_SDK_ROOT" "$FLUTTER_SDK" > android/local.properties
           if [ ! -f android/gradlew ] || [ ! -f android/gradle/wrapper/gradle-wrapper.jar ]; then
             echo "Bootstrapping Gradle 8.11.1 wrapper in mobile/android..."
             (cd android && gradle wrapper --gradle-version 8.11.1 --distribution-type all)
