@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 
 /// Velvet Crimson & Liquid Gold design tokens sampled directly from the
