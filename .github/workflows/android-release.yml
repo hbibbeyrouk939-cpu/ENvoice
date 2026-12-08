@@ -1,4 +1,4 @@
-name: ENvoice — Android ARM64 Release APK
+name: ENvoice — Android Release APKs (ARMv7 + ARM64)
 
 on:
   push:
@@ -34,7 +34,7 @@ jobs:
           cache: true
           pub-cache: true
 
-      - name: Configure NDK r29 & Build-Tools 36.1.0 for 16KB Native Assets
+      - name: Configure NDK r29 & Build-Tools 36.1.0 for Native Assets
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
@@ -77,7 +77,7 @@ jobs:
             echo "INFO: assets/branding/atelier_logo.png not found yet; using XML fallback icon."
           fi
 
-      - name: Fetch Google Oboe 1.11.2 Sources (16KB-Aligned Android Audio)
+      - name: Fetch Google Oboe 1.11.2 Sources (Android Audio)
         run: |
           set -euo pipefail
           OBOE_DIR="native/third_party/oboe"
@@ -93,30 +93,33 @@ jobs:
           flutter pub get
           flutter analyze --fatal-infos
 
-      - name: Build ARM64 Release APK (with Dart Build Hooks C++20 DSP + Oboe 1.11.2)
+      - name: Build ARMv7 (32-bit) & ARM64 Release APKs (C++20 DSP + Oboe 1.11.2)
         run: |
           flutter build apk --release \
-            --target-platform android-arm64 \
+            --target-platform android-arm,android-arm64 \
             --split-per-abi
 
-      - name: Verify 16KB ELF & Zip Alignment Gate (Android 15+ Compliance)
+      - name: Verify ARM64 16KB Alignment & ARMv7 Native Packaging Gate
         run: |
           set -euo pipefail
-          APK="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
-          test -f "$APK"
+          ZIPALIGN="$ANDROID_SDK_ROOT/build-tools/$ANDROID_BUILD_TOOLS_VERSION/zipalign"
+          OBJDUMP="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
 
-          APK_BYTES=$(stat -c%s "$APK")
-          APK_MB=$(awk "BEGIN {printf \"%.2f\", $APK_BYTES / 1048576}")
-          echo "Built ENvoice APK size: ${APK_MB} MB ($APK_BYTES bytes)"
+          APK64="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          APK32="build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk"
+          test -f "$APK64"
+          test -f "$APK32"
 
-          "$ANDROID_SDK_ROOT/build-tools/$ANDROID_BUILD_TOOLS_VERSION/zipalign" -c -P 16 -v 4 "$APK"
+          "$ZIPALIGN" -c -P 16 -v 4 "$APK64"
+          "$ZIPALIGN" -c -v 4 "$APK32"
 
           rm -rf /tmp/apk_check && mkdir -p /tmp/apk_check
-          unzip -q "$APK" "lib/arm64-v8a/*.so" -d /tmp/apk_check
+          unzip -q "$APK64" "lib/arm64-v8a/*.so" -d /tmp/apk_check
+          unzip -q "$APK32" "lib/armeabi-v7a/*.so" -d /tmp/apk_check
 
           test -f /tmp/apk_check/lib/arm64-v8a/libatelier_dsp.so
+          test -f /tmp/apk_check/lib/armeabi-v7a/libatelier_dsp.so
 
-          OBJDUMP="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
           for so in /tmp/apk_check/lib/arm64-v8a/*.so; do
             echo "Checking 16KB ELF alignment: $so"
             LOAD_LINES=$("$OBJDUMP" -p "$so" | grep "LOAD" || true)
@@ -130,7 +133,13 @@ jobs:
               exit 1
             fi
           done
-          echo "PASS: All arm64-v8a native libraries passed 16KB+ alignment gate."
+          echo "PASS: ARM64 passed 16KB+ alignment gate and ARMv7 packaged libatelier_dsp.so cleanly."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: envoice-armeabi-v7a-release-apk
+          path: mobile/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+          retention-days: 14
 
       - uses: actions/upload-artifact@v4
         with:
