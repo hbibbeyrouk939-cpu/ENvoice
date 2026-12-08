@@ -124,13 +124,13 @@ jobs:
               echo "FAIL: No LOAD segments found in $so"
               exit 1
             fi
-            if echo "$LOAD_LINES" | grep -qv "2\*\*14"; then
+            if echo "$LOAD_LINES" | grep -qvE "2\*\*(1[4-9]|[2-9][0-9])"; then
               echo "FAIL 16KB alignment in $so:"
               echo "$LOAD_LINES"
               exit 1
             fi
           done
-          echo "PASS: All arm64-v8a native libraries passed 16KB (2**14) alignment gate."
+          echo "PASS: All arm64-v8a native libraries passed 16KB+ alignment gate."
 
       - uses: actions/upload-artifact@v4
         with:
