@@ -1,7 +1,7 @@
 # ==============================================================================
 # ENvoice — R8 / ProGuard Keep Rules (2026)
-# Preserves Flutter engine bridges, Jetpack Media3 Muxer, Foreground Services,
-# and native Kotlin AudioSession / VideoRemux MethodChannel entry points.
+# Preserves Flutter engine bridges, Foreground Services, and native Kotlin
+# AudioSession / VideoRemux / MediaPicker MethodChannel entry points.
 # ==============================================================================
 
 -keep class io.flutter.app.** { *; }
@@ -12,4 +12,5 @@
 -keep class com.ateliervoice.studio.** { *; }
 -keep class com.pravera.flutter_foreground_task.** { *; }
 -keep class com.ryanheise.audio_session.** { *; }
+-dontwarn com.google.android.play.core.**
 -keepattributes RuntimeVisibleAnnotations,AnnotationDefault,Signature,InnerClasses,EnclosingMethod
