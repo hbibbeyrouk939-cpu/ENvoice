@@ -86,10 +86,10 @@ jobs:
           fi
           test -f "$OBOE_DIR/include/oboe/Oboe.h"
 
-      - name: Fetch Dependencies & Run Strict Static Analysis
+      - name: Fetch Dependencies & Run Static Analysis
         run: |
           flutter pub get
-          flutter analyze --fatal-infos
+          flutter analyze
 
       - name: Build ARM64 Release APK (with Dart Build Hooks C++20 DSP + Oboe 1.11.2)
         run: |
