@@ -97,7 +97,7 @@ Future<void> main(List<String> args) async {
       libraries: libraries,
     );
 
-    final Logger logger = Logger('atelier_dsp_hook')..level = Level.INFO;
+    final Logger logger = Logger.root..level = Level.INFO;
     final StreamSubscription<LogRecord> logSub = logger.onRecord.listen(
       (LogRecord record) {
         // Captured by Dart hooks_runner into .dart_tool/hooks_runner logs.
