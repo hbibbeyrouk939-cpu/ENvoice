@@ -309,8 +309,8 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun sanitizeFileName(raw: String): String {
-        val justName = raw.substringAfterLast('/').substringAfterLast('\').trim()
-        val cleaned = justName.replace(Regex("[^A-Za-z0-9\u0600-\u06FF._ -]+"), "_")
+        val justName = raw.substringAfterLast('/').substringAfterLast('\\').trim()
+        val cleaned = justName.replace(Regex("[^A-Za-z0-9\\u0600-\\u06FF._ -]+"), "_")
         return if (cleaned.isBlank() || cleaned == "." || cleaned == "..") {
             "studio_media"
         } else {
