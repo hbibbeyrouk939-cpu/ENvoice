@@ -52,15 +52,15 @@ jobs:
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
 
-      - name: Ensure Gradle Wrapper 8.11.1 (Zero Binary Commit Required)
+      - name: Ensure Gradle Wrapper (Gradle 9 for AGP 9.1.1)
         run: |
           set -euo pipefail
           flutter pub get
           FLUTTER_SDK="${FLUTTER_ROOT:-$(dirname "$(dirname "$(command -v flutter)")")}"
           printf "sdk.dir=%s\nflutter.sdk=%s\n" "$ANDROID_SDK_ROOT" "$FLUTTER_SDK" > android/local.properties
           if [ ! -f android/gradlew ] || [ ! -f android/gradle/wrapper/gradle-wrapper.jar ]; then
-            echo "Bootstrapping Gradle 8.11.1 wrapper in mobile/android..."
-            (cd android && gradle wrapper --gradle-version 8.11.1 --distribution-type all)
+            echo "Bootstrapping Gradle 9 wrapper in mobile/android..."
+            (cd android && gradle wrapper --distribution-type bin)
           fi
           chmod +x android/gradlew
 
