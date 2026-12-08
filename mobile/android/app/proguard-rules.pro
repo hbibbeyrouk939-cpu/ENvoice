@@ -10,9 +10,6 @@
 -keep class io.flutter.view.** { *; }
 -keep class io.flutter.embedding.** { *; }
 -keep class com.ateliervoice.studio.** { *; }
--keep class androidx.media3.muxer.** { *; }
--keep class androidx.media3.transformer.** { *; }
--keep class androidx.media3.common.** { *; }
 -keep class com.pravera.flutter_foreground_task.** { *; }
 -keep class com.ryanheise.audio_session.** { *; }
 -keepattributes RuntimeVisibleAnnotations,AnnotationDefault,Signature,InnerClasses,EnclosingMethod

@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../ffi/dsp_bindings.dart';
 import 'audio_session_guard.dart';
+import 'studio_media_picker.dart';
 import 'video_remux_bridge.dart';
 
 /// Unified Studio Audio & Video Controller for Atelier Voice.
@@ -21,12 +21,15 @@ final class StudioAudioController extends ChangeNotifier {
   StudioAudioController({
     AudioSessionGuard audioGuard = const AudioSessionGuard(),
     VideoRemuxBridge videoBridge = const VideoRemuxBridge(),
+    StudioMediaPicker mediaPicker = const NativeStudioMediaPicker(),
   })  : _audioGuard = audioGuard,
         _videoBridge = videoBridge,
+        _mediaPicker = mediaPicker,
         _liveBridge = AtelierLiveAudioBridge();
 
   final AudioSessionGuard _audioGuard;
   final VideoRemuxBridge _videoBridge;
+  final StudioMediaPicker _mediaPicker;
   final AtelierLiveAudioBridge _liveBridge;
 
   Timer? _pollTimer;
@@ -221,9 +224,8 @@ final class StudioAudioController extends ChangeNotifier {
     _lastError = null;
 
     try {
-      final dynamic picker = FilePicker;
-      final dynamic picked = await picker.pickFiles(
-        type: FileType.custom,
+      final String? pickedPath = await _mediaPicker.pickMediaPath(
+        mimeTypes: const <String>['audio/*', 'video/*'],
         allowedExtensions: const <String>[
           'wav',
           'mp3',
@@ -236,21 +238,11 @@ final class StudioAudioController extends ChangeNotifier {
           'mkv',
         ],
       );
-      if (picked == null) {
-        return false;
-      }
-      final dynamic filesObj = picked.files;
-      if (filesObj == null || (filesObj as List<dynamic>).isEmpty) {
-        return false;
-      }
-      final String? pickedPath = (filesObj.first as dynamic).path as String?;
       if (pickedPath == null || pickedPath.isEmpty) {
-        _lastError = 'Could not resolve local file path from picker.';
-        _safeNotify();
         return false;
       }
-      final bool ok = await importMediaFromPath(pickedPath);
-      return ok;
+      final bool imported = await importMediaFromPath(pickedPath);
+      return imported;
     } on Object catch (exc) {
       _lastError = 'File picker error: $exc';
       _safeNotify();

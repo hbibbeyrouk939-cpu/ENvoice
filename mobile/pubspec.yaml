@@ -28,7 +28,6 @@ dependencies:
 
   # --- Media I/O, Permissions & Colab T4 Async Job Client ---
   dio: ^5.11.1
-  file_picker: ^13.5.0
   path_provider: ^2.1.6
   permission_handler: ^13.1.1
 

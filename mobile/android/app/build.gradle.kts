@@ -3,7 +3,7 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    // Flutter Gradle Plugin must be applied after the Android plugin.
+    // AGP 9.1.1 includes built-in Kotlin; Flutter Gradle Plugin must be applied after Android plugin.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
@@ -30,7 +30,7 @@ android {
     defaultConfig {
         applicationId = "com.ateliervoice.studio"
         // Android 8.0+ (API 26) guarantees native AAudio/Oboe, modern AudioAttributes,
-        // and full MediaExtractor/MediaCodec/Media3 Mp4Muxer support.
+        // and full MediaExtractor/MediaCodec/MediaMuxer support.
         minSdk = 26
         targetSdk = 36
         versionCode = flutter.versionCode
@@ -106,12 +106,4 @@ android {
 
 flutter {
     source = "../.."
-}
-
-dependencies {
-    // Jetpack Media3 1.11.1 — Lossless MP4 video stream-copy muxing (native Android stack).
-    val media3Version = "1.11.1"
-    implementation("androidx.media3:media3-muxer:$media3Version")
-    implementation("androidx.media3:media3-common:$media3Version")
-    implementation("androidx.media3:media3-transformer:$media3Version")
 }

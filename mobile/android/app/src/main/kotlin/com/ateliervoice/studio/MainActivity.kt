@@ -1,8 +1,20 @@
 package com.ateliervoice.studio
 
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /**
  * Main FlutterActivity for Atelier Voice.
@@ -13,15 +25,44 @@ import io.flutter.plugin.common.MethodChannel
  *      and the timeout-safe AtelierMediaProcessingService.
  *   2. `com.ateliervoice.studio/video_remux` -> VideoRemuxManager
  *      (48 kHz Float32 audio extraction + lossless MP4 video stream-copy remuxing).
+ *   3. `com.ateliervoice.studio/media_picker` -> Native Android SAF document picker
+ *      (zero third-party plugin issues, Android 8-17 scoped-storage compliant).
  */
 class MainActivity : FlutterActivity() {
 
     private lateinit var audioSessionHelper: AudioSessionHelper
     private lateinit var videoRemuxManager: VideoRemuxManager
 
+    private val mainHandler: Handler = Handler(Looper.getMainLooper())
+    private val pickerExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "atelier-media-picker").apply { isDaemon = true }
+    }
+    private var pendingPickerResult: MethodChannel.Result? = null
+    private var pendingAllowedExtensions: Set<String> = emptySet()
+
     companion object {
         const val AUDIO_SESSION_CHANNEL = "com.ateliervoice.studio/audio_session"
         const val VIDEO_REMUX_CHANNEL = "com.ateliervoice.studio/video_remux"
+        const val MEDIA_PICKER_CHANNEL = "com.ateliervoice.studio/media_picker"
+        private const val REQ_PICK_MEDIA = 48120
+        private const val COPY_BUFFER_BYTES = 64 * 1024
+
+        private val MIME_EXTENSION_FALLBACK = mapOf(
+            "audio/wav" to "wav",
+            "audio/x-wav" to "wav",
+            "audio/wave" to "wav",
+            "audio/mpeg" to "mp3",
+            "audio/mp3" to "mp3",
+            "audio/mp4" to "m4a",
+            "audio/x-m4a" to "m4a",
+            "audio/aac" to "aac",
+            "audio/flac" to "flac",
+            "audio/x-flac" to "flac",
+            "audio/ogg" to "ogg",
+            "video/mp4" to "mp4",
+            "video/quicktime" to "mov",
+            "video/x-matroska" to "mkv",
+        )
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -113,6 +154,168 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            MEDIA_PICKER_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "pickMediaFile" -> {
+                    if (pendingPickerResult != null) {
+                        result.error("PICKER_BUSY", "A file picker request is already active.", null)
+                        return@setMethodCallHandler
+                    }
+                    val mimeTypes = call.argument<List<*>>("mimeTypes")
+                        ?.filterIsInstance<String>()
+                        ?.filter { it.isNotBlank() }
+                        ?.toTypedArray()
+                        ?: arrayOf("audio/*", "video/*")
+                    val allowedExts = call.argument<List<*>>("allowedExtensions")
+                        ?.filterIsInstance<String>()
+                        ?.map { it.trim().lowercase(Locale.ROOT).removePrefix(".") }
+                        ?.filter { it.isNotEmpty() }
+                        ?.toSet()
+                        ?: emptySet()
+
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = if (mimeTypes.size == 1) mimeTypes[0] else "*/*"
+                        if (mimeTypes.size > 1) {
+                            putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes)
+                        }
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+
+                    pendingPickerResult = result
+                    pendingAllowedExtensions = allowedExts
+                    try {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQ_PICK_MEDIA)
+                    } catch (exc: Exception) {
+                        pendingPickerResult = null
+                        pendingAllowedExtensions = emptySet()
+                        result.error("PICKER_LAUNCH_FAILED", exc.message, null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_PICK_MEDIA) {
+            return
+        }
+        val callback = pendingPickerResult ?: return
+        val allowedExts = pendingAllowedExtensions
+        pendingPickerResult = null
+        pendingAllowedExtensions = emptySet()
+
+        if (resultCode != Activity.RESULT_OK) {
+            callback.success(null)
+            return
+        }
+        val uri: Uri? = data?.data
+        if (uri == null) {
+            callback.success(null)
+            return
+        }
+
+        pickerExecutor.execute {
+            try {
+                val localPath = copyPickedUriToCache(uri, allowedExts)
+                mainHandler.post { callback.success(localPath) }
+            } catch (exc: Exception) {
+                mainHandler.post {
+                    callback.error(
+                        "PICKER_COPY_FAILED",
+                        exc.message ?: "Failed to import selected file.",
+                        null,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun copyPickedUriToCache(uri: Uri, allowedExts: Set<String>): String {
+        val rawDisplayName = queryDisplayName(uri)
+        val mimeType = contentResolver.getType(uri)?.lowercase(Locale.ROOT)
+        val inferredExt = mimeType
+            ?.let { MIME_EXTENSION_FALLBACK[it] ?: MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+            ?.lowercase(Locale.ROOT)
+
+        val baseName = sanitizeFileName(rawDisplayName ?: "studio_media")
+        val existingExt = baseName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        val finalName = if (existingExt.isNotEmpty() && baseName.contains('.')) {
+            baseName
+        } else if (!inferredExt.isNullOrEmpty()) {
+            "$baseName.$inferredExt"
+        } else {
+            "$baseName.bin"
+        }
+
+        val finalExt = finalName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        if (allowedExts.isNotEmpty() && finalExt !in allowedExts) {
+            throw IllegalArgumentException(
+                "Unsupported file type '.$finalExt'. Allowed: ${allowedExts.joinToString(", ")}.",
+            )
+        }
+
+        val cacheRoot = File(applicationContext.cacheDir, "picked_media")
+        val sessionDir = File(cacheRoot, System.currentTimeMillis().toString())
+        if (!sessionDir.exists() && !sessionDir.mkdirs()) {
+            throw IllegalStateException("Could not create temporary media cache directory.")
+        }
+        val destFile = File(sessionDir, finalName)
+
+        contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(destFile).use { output ->
+                val buffer = ByteArray(COPY_BUFFER_BYTES)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) {
+                        break
+                    }
+                    output.write(buffer, 0, read)
+                }
+                output.flush()
+            }
+        } ?: throw IllegalStateException("Unable to open input stream for selected file.")
+
+        return destFile.absolutePath
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) cursor.getString(idx) else null
+                } else {
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun sanitizeFileName(raw: String): String {
+        val justName = raw.substringAfterLast('/').substringAfterLast('\').trim()
+        val cleaned = justName.replace(Regex("[^A-Za-z0-9\u0600-\u06FF._ -]+"), "_")
+        return if (cleaned.isBlank() || cleaned == "." || cleaned == "..") {
+            "studio_media"
+        } else {
+            cleaned
+        }
     }
 
     override fun onResume() {
@@ -123,6 +326,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        pendingPickerResult?.success(null)
+        pendingPickerResult = null
+        pickerExecutor.shutdownNow()
         if (::videoRemuxManager.isInitialized) {
             videoRemuxManager.shutdown()
         }

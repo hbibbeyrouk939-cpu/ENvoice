@@ -252,56 +252,36 @@ final class NativeAtelierPlaybackStatus extends ffi.Struct {
 // Direct @Native C ABI Bindings — All 27 Exported Symbols in `libatelier_dsp.so`
 // =============================================================================
 
-@ffi.Native<ffi.Int32 Function()>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_dsp_abi_version',
-  isLeaf: true,
-)
+@ffi.Native<ffi.Int32 Function()>(symbol: 'atelier_dsp_abi_version', assetId: _kDspAssetId, isLeaf: true)
 external int _atelierDspAbiVersion();
 
-@ffi.Native<ffi.Int32 Function()>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_dsp_sample_rate',
-  isLeaf: true,
-)
+@ffi.Native<ffi.Int32 Function()>(symbol: 'atelier_dsp_sample_rate', assetId: _kDspAssetId, isLeaf: true)
 external int _atelierDspSampleRate();
 
-@ffi.Native<ffi.Int32 Function()>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_dsp_block_frames',
-  isLeaf: true,
-)
+@ffi.Native<ffi.Int32 Function()>(symbol: 'atelier_dsp_block_frames', assetId: _kDspAssetId, isLeaf: true)
 external int _atelierDspBlockFrames();
 
-@ffi.Native<ffi.Int32 Function()>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_dsp_self_test',
-  isLeaf: true,
-)
+@ffi.Native<ffi.Int32 Function()>(symbol: 'atelier_dsp_self_test', assetId: _kDspAssetId, isLeaf: true)
 external int _atelierDspSelfTest();
 
 @ffi.Native<ffi.Pointer<AtelierDspHandle> Function(ffi.Int32)>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_dsp_create',
+  symbol: 'atelier_dsp_create', assetId: _kDspAssetId,
 )
 external ffi.Pointer<AtelierDspHandle> _atelierDspCreate(int sampleRate);
 
 @ffi.Native<ffi.Void Function(ffi.Pointer<AtelierDspHandle>)>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_dsp_destroy',
+  symbol: 'atelier_dsp_destroy', assetId: _kDspAssetId,
 )
 external void _atelierDspDestroy(ffi.Pointer<AtelierDspHandle> handle);
 
 @ffi.Native<ffi.Void Function(ffi.Pointer<AtelierDspHandle>)>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_dsp_reset',
+  symbol: 'atelier_dsp_reset', assetId: _kDspAssetId,
   isLeaf: true,
 )
 external void _atelierDspReset(ffi.Pointer<AtelierDspHandle> handle);
 
 @ffi.Native<ffi.Void Function(ffi.Pointer<NativeAtelierDspParams>)>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_dsp_default_params',
+  symbol: 'atelier_dsp_default_params', assetId: _kDspAssetId,
   isLeaf: true,
 )
 external void _atelierDspDefaultParams(
@@ -312,7 +292,7 @@ external void _atelierDspDefaultParams(
     ffi.Int32 Function(
       ffi.Pointer<AtelierDspHandle>,
       ffi.Pointer<NativeAtelierDspParams>,
-    )>(assetId: _kDspAssetId, symbol: 'atelier_dsp_set_params', isLeaf: true)
+    )>(symbol: 'atelier_dsp_set_params', assetId: _kDspAssetId, isLeaf: true)
 external int _atelierDspSetParams(
   ffi.Pointer<AtelierDspHandle> handle,
   ffi.Pointer<NativeAtelierDspParams> params,
@@ -325,11 +305,7 @@ external int _atelierDspSetParams(
       ffi.Pointer<ffi.Float>,
       ffi.Int32,
       ffi.Int32,
-    )>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_dsp_process_block',
-  isLeaf: true,
-)
+    )>(symbol: 'atelier_dsp_process_block', assetId: _kDspAssetId, isLeaf: true)
 external int _atelierDspProcessBlock(
   ffi.Pointer<AtelierDspHandle> handle,
   ffi.Pointer<ffi.Float> inputInterleaved,
@@ -342,7 +318,7 @@ external int _atelierDspProcessBlock(
     ffi.Int32 Function(
       ffi.Pointer<AtelierDspHandle>,
       ffi.Pointer<NativeAtelierDspMeters>,
-    )>(assetId: _kDspAssetId, symbol: 'atelier_dsp_get_meters', isLeaf: true)
+    )>(symbol: 'atelier_dsp_get_meters', assetId: _kDspAssetId, isLeaf: true)
 external int _atelierDspGetMeters(
   ffi.Pointer<AtelierDspHandle> handle,
   ffi.Pointer<NativeAtelierDspMeters> outMeters,
@@ -352,7 +328,7 @@ external int _atelierDspGetMeters(
     ffi.Int32 Function(
       ffi.Pointer<Utf8>,
       ffi.Pointer<NativeAtelierWavInfo>,
-    )>(assetId: _kDspAssetId, symbol: 'atelier_dsp_probe_wav')
+    )>(symbol: 'atelier_dsp_probe_wav', assetId: _kDspAssetId)
 external int _atelierDspProbeWav(
   ffi.Pointer<Utf8> wavPath,
   ffi.Pointer<NativeAtelierWavInfo> outInfo,
@@ -364,7 +340,7 @@ external int _atelierDspProbeWav(
       ffi.Pointer<ffi.Float>,
       ffi.Int32,
       ffi.Pointer<NativeAtelierWavInfo>,
-    )>(assetId: _kDspAssetId, symbol: 'atelier_dsp_extract_waveform')
+    )>(symbol: 'atelier_dsp_extract_waveform', assetId: _kDspAssetId)
 external int _atelierDspExtractWaveform(
   ffi.Pointer<Utf8> wavPath,
   ffi.Pointer<ffi.Float> outPeaks,
@@ -381,7 +357,7 @@ external int _atelierDspExtractWaveform(
       ffi.Int32,
       ffi.Int32,
       ffi.Pointer<NativeAtelierExportReport>,
-    )>(assetId: _kDspAssetId, symbol: 'atelier_dsp_export_wav')
+    )>(symbol: 'atelier_dsp_export_wav', assetId: _kDspAssetId)
 external int _atelierDspExportWav(
   ffi.Pointer<Utf8> inputWavPath,
   ffi.Pointer<Utf8> outputWavPath,
@@ -392,11 +368,7 @@ external int _atelierDspExportWav(
   ffi.Pointer<NativeAtelierExportReport> outReport,
 );
 
-@ffi.Native<ffi.Int32 Function()>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_audio_has_oboe',
-  isLeaf: true,
-)
+@ffi.Native<ffi.Int32 Function()>(symbol: 'atelier_audio_has_oboe', assetId: _kDspAssetId, isLeaf: true)
 external int _atelierAudioHasOboe();
 
 @ffi.Native<
@@ -406,7 +378,7 @@ external int _atelierAudioHasOboe();
       ffi.Pointer<ffi.Int32>,
       ffi.Int32,
       ffi.Int32,
-    )>(assetId: _kDspAssetId, symbol: 'atelier_recorder_start')
+    )>(symbol: 'atelier_recorder_start', assetId: _kDspAssetId)
 external int _atelierRecorderStart(
   ffi.Pointer<Utf8> outputWavPath,
   int preferredDeviceId,
@@ -416,16 +388,14 @@ external int _atelierRecorderStart(
 );
 
 @ffi.Native<ffi.Int32 Function(ffi.Pointer<NativeAtelierRecordStatus>)>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_recorder_stop',
+  symbol: 'atelier_recorder_stop', assetId: _kDspAssetId,
 )
 external int _atelierRecorderStop(
   ffi.Pointer<NativeAtelierRecordStatus> outFinalStatus,
 );
 
 @ffi.Native<ffi.Int32 Function(ffi.Pointer<NativeAtelierRecordStatus>)>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_recorder_get_status',
+  symbol: 'atelier_recorder_get_status', assetId: _kDspAssetId,
   isLeaf: true,
 )
 external int _atelierRecorderGetStatus(
@@ -433,64 +403,45 @@ external int _atelierRecorderGetStatus(
 );
 
 @ffi.Native<ffi.Int32 Function(ffi.Pointer<Utf8>)>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_player_load',
+  symbol: 'atelier_player_load', assetId: _kDspAssetId,
 )
 external int _atelierPlayerLoad(ffi.Pointer<Utf8> wavPath);
 
 @ffi.Native<ffi.Int32 Function(ffi.Pointer<NativeAtelierDspParams>)>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_player_set_params',
+  symbol: 'atelier_player_set_params', assetId: _kDspAssetId,
   isLeaf: true,
 )
 external int _atelierPlayerSetParams(
   ffi.Pointer<NativeAtelierDspParams> params,
 );
 
-@ffi.Native<ffi.Int32 Function()>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_player_play',
-)
+@ffi.Native<ffi.Int32 Function()>(symbol: 'atelier_player_play', assetId: _kDspAssetId)
 external int _atelierPlayerPlay();
 
-@ffi.Native<ffi.Int32 Function()>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_player_pause',
-)
+@ffi.Native<ffi.Int32 Function()>(symbol: 'atelier_player_pause', assetId: _kDspAssetId)
 external int _atelierPlayerPause();
 
-@ffi.Native<ffi.Int32 Function()>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_player_stop',
-)
+@ffi.Native<ffi.Int32 Function()>(symbol: 'atelier_player_stop', assetId: _kDspAssetId)
 external int _atelierPlayerStop();
 
-@ffi.Native<ffi.Int32 Function(ffi.Int64)>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_player_seek_frames',
-)
+@ffi.Native<ffi.Int32 Function(ffi.Int64)>(symbol: 'atelier_player_seek_frames', assetId: _kDspAssetId)
 external int _atelierPlayerSeekFrames(int targetFrame);
 
 @ffi.Native<ffi.Int32 Function(ffi.Int32)>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_player_set_looping',
+  symbol: 'atelier_player_set_looping', assetId: _kDspAssetId,
   isLeaf: true,
 )
 external int _atelierPlayerSetLooping(int looping);
 
 @ffi.Native<ffi.Int32 Function(ffi.Pointer<NativeAtelierPlaybackStatus>)>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_player_get_status',
+  symbol: 'atelier_player_get_status', assetId: _kDspAssetId,
   isLeaf: true,
 )
 external int _atelierPlayerGetStatus(
   ffi.Pointer<NativeAtelierPlaybackStatus> outStatus,
 );
 
-@ffi.Native<ffi.Void Function()>(
-  assetId: _kDspAssetId,
-  symbol: 'atelier_player_unload',
-)
+@ffi.Native<ffi.Void Function()>(symbol: 'atelier_player_unload', assetId: _kDspAssetId)
 external void _atelierPlayerUnload();
 
 // =============================================================================

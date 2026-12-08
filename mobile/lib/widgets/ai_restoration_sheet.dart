@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -9,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../core/colab_ai_client.dart';
 import '../core/colab_health_client.dart';
 import '../core/studio_audio_controller.dart';
+import '../core/studio_media_picker.dart';
 import '../theme/atelier_theme.dart';
 import 'gold_chrome.dart';
 import 'studio_gold_slider.dart';
@@ -153,9 +153,9 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
   Future<void> _pickReferenceTrack() async {
     await HapticFeedback.selectionClick();
     try {
-      final dynamic picker = FilePicker;
-      final dynamic picked = await picker.pickFiles(
-        type: FileType.custom,
+      const StudioMediaPicker picker = NativeStudioMediaPicker();
+      final String? path = await picker.pickMediaPath(
+        mimeTypes: const <String>['audio/*'],
         allowedExtensions: const <String>[
           'wav',
           'mp3',
@@ -165,23 +165,12 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
           'ogg',
         ],
       );
-      if (!mounted || picked == null) {
+      if (!mounted || path == null || path.isEmpty) {
         return;
       }
-      final Object? rawFiles = picked.files;
-      if (rawFiles is! List<Object?> || rawFiles.isEmpty) {
-        return;
-      }
-      final Object? firstItem = rawFiles.first;
-      if (firstItem == null) {
-        return;
-      }
-      final String? path = (firstItem as dynamic).path as String?;
-      if (path != null && path.isNotEmpty) {
-        setState(() {
-          _referencePath = path;
-        });
-      }
+      setState(() {
+        _referencePath = path;
+      });
     } on Object catch (exc) {
       if (!mounted) {
         return;
@@ -393,16 +382,16 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final AtelierPalette palette = context.atelier;
+    final AtelierPalette p = context.atelier;
     final double bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     return Container(
       margin: EdgeInsets.only(bottom: bottomInset),
       decoration: BoxDecoration(
-        color: palette.surface,
+        color: p.surface,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
         border: Border(
-          top: BorderSide(color: palette.goldHairlineStrong, width: 1.2),
+          top: BorderSide(color: p.goldHairlineStrong, width: 1.2),
         ),
       ),
       child: ConstrainedBox(
@@ -419,30 +408,30 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
                   width: 42,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: palette.goldHairlineStrong,
+                    color: p.goldHairlineStrong,
                     borderRadius: BorderRadius.circular(999),
                   ),
                 ),
               ),
               const SizedBox(height: 14),
-              _buildHeader(palette),
+              _buildHeader(p),
               const SizedBox(height: 14),
-              _buildConnectionCard(palette),
+              _buildConnectionCard(p),
               const SizedBox(height: 12),
               if (_errorText != null) ...<Widget>[
-                _buildErrorBox(palette, _errorText!),
+                _buildErrorBox(p, _errorText!),
                 const SizedBox(height: 12),
               ],
               if (_isRunning || _phase == _AiRunPhase.completed) ...<Widget>[
-                _buildProgressCard(palette),
+                _buildProgressCard(p),
                 const SizedBox(height: 14),
               ] else ...<Widget>[
-                _buildReferenceCard(palette),
+                _buildReferenceCard(p),
                 const SizedBox(height: 12),
-                _buildPipelineOptionsCard(palette),
+                _buildPipelineOptionsCard(p),
                 const SizedBox(height: 16),
               ],
-              _buildFooterActions(palette),
+              _buildFooterActions(p),
             ],
           ),
         ),

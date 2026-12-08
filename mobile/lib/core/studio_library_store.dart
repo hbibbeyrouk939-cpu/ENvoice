@@ -66,7 +66,7 @@ final class StudioLibraryStore {
   /// Scans `recordings/`, `ai_masters/`, and `exports/` sorted newest-first.
   Future<List<StudioLibraryEntry>> listEntries() async {
     final Directory root = await _rootDir();
-    if (!await root.exists()) {
+    if (!root.existsSync()) {
       return const <StudioLibraryEntry>[];
     }
 
@@ -99,7 +99,7 @@ final class StudioLibraryStore {
     required StudioLibraryCategory defaultCategory,
     required List<StudioLibraryEntry> out,
   }) async {
-    if (!await dir.exists()) {
+    if (!dir.existsSync()) {
       return;
     }
 
@@ -119,7 +119,7 @@ final class StudioLibraryStore {
         continue;
       }
 
-      final FileStat stat = await entity.stat();
+      final FileStat stat = entity.statSync();
       if (stat.size <= 0) {
         continue;
       }
@@ -182,12 +182,12 @@ final class StudioLibraryStore {
     if (nextPath == entry.path) {
       return entry;
     }
-    if (await File(nextPath).exists()) {
+    if (File(nextPath).existsSync()) {
       throw StateError('A file named "$nextName" already exists.');
     }
 
     final File renamed = await File(entry.path).rename(nextPath);
-    final FileStat stat = await renamed.stat();
+    final FileStat stat = renamed.statSync();
 
     return StudioLibraryEntry(
       path: renamed.path,
@@ -203,7 +203,7 @@ final class StudioLibraryStore {
 
   Future<void> deleteEntry(StudioLibraryEntry entry) async {
     final File file = File(entry.path);
-    if (await file.exists()) {
+    if (file.existsSync()) {
       await file.delete();
     }
   }
