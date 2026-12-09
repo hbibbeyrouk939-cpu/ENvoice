@@ -1,18 +1,17 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/atelier_theme.dart';
 
-/// Displays the official Atelier Voice logo (`assets/branding/atelier_logo.png`)
-/// inside a liquid-gold rimmed squircle, with a clean fallback if the PNG has
-/// not yet been placed in `mobile/assets/branding/`.
+/// Displays the official ENvoice emblem (`assets/branding/atelier_logo.png`)
+/// inside a crisp matte architectural frame with a fine champagne hairline —
+/// free of neon glow shadows or metallic gradients.
 class AtelierBrandMark extends StatelessWidget {
   const AtelierBrandMark({
-    this.size = 38,
-    this.radius = 11,
+    this.size = 36,
+    this.radius = 9,
     super.key,
   });
 
@@ -27,24 +26,19 @@ class AtelierBrandMark extends StatelessWidget {
     return Container(
       width: size,
       height: size,
-      padding: const EdgeInsets.all(1.4),
+      padding: const EdgeInsets.all(1.0),
       decoration: BoxDecoration(
+        color: p.crimsonAccent,
         borderRadius: BorderRadius.circular(radius),
-        gradient: p.liquidGoldGradient,
-        boxShadow: p.isDark
-            ? <BoxShadow>[
-                BoxShadow(
-                  color: p.goldMid.withValues(alpha: 0.25),
-                  blurRadius: 12,
-                  spreadRadius: 0.5,
-                ),
-              ]
-            : null,
+        border: Border.all(
+          color: p.goldMid.withValues(alpha: p.isDark ? 0.55 : 0.72),
+          width: 1.0,
+        ),
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(radius - 1.2),
         child: ColoredBox(
-          color: p.stageHaloTop,
+          color: p.crimsonAccent,
           child: Image.asset(
             logoAssetPath,
             width: size,
@@ -52,16 +46,11 @@ class AtelierBrandMark extends StatelessWidget {
             fit: BoxFit.cover,
             filterQuality: FilterQuality.medium,
             errorBuilder: (BuildContext _, Object _, StackTrace? _) {
-              return DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: RadialGradient(
-                    colors: <Color>[p.stageHaloTop, p.stageHaloMid],
-                  ),
-                ),
+              return Center(
                 child: Icon(
                   Icons.mic_none_rounded,
-                  size: size * 0.58,
-                  color: p.goldBright,
+                  size: size * 0.54,
+                  color: p.onBurgundy,
                 ),
               );
             },
@@ -72,8 +61,8 @@ class AtelierBrandMark extends StatelessWidget {
   }
 }
 
-/// Velvet Crimson studio backdrop with a subtle golden acoustic ribbon sweep
-/// derived directly from the Atelier Voice emblem.
+/// Restrained editorial stage surface with subtle acoustic rule lines —
+/// replacing legacy radial spotlight halos and glossy ribbon flourishes.
 class VelvetStageBackdrop extends StatelessWidget {
   const VelvetStageBackdrop({
     required this.child,
@@ -92,9 +81,9 @@ class VelvetStageBackdrop extends StatelessWidget {
         gradient: p.stageVerticalGradient,
       ),
       child: CustomPaint(
-        painter: _VelvetRibbonPainter(
+        painter: _EditorialStageRulePainter(
           palette: p,
-          glowIntensity: glowIntensity.clamp(0.0, 1.0),
+          activity: glowIntensity.clamp(0.0, 1.0),
         ),
         child: child,
       ),
@@ -102,93 +91,55 @@ class VelvetStageBackdrop extends StatelessWidget {
   }
 }
 
-class _VelvetRibbonPainter extends CustomPainter {
-  const _VelvetRibbonPainter({
+class _EditorialStageRulePainter extends CustomPainter {
+  const _EditorialStageRulePainter({
     required this.palette,
-    required this.glowIntensity,
+    required this.activity,
   });
 
   final AtelierPalette palette;
-  final double glowIntensity;
+  final double activity;
 
   @override
   void paint(Canvas canvas, Size size) {
-    // 1. Subtle radial velvet glow behind the upper-center vocal stage
-    final Offset center = Offset(size.width * 0.5, size.height * 0.34);
-    final double radius = math.max(size.width * 0.62, 160.0);
-    final Paint haloPaint = Paint()
-      ..shader = RadialGradient(
-        colors: <Color>[
-          palette.goldMid.withValues(
-            alpha: (palette.isDark ? 0.10 : 0.06) + 0.12 * glowIntensity,
-          ),
-          palette.stageHaloTop.withValues(alpha: palette.isDark ? 0.45 : 0.18),
-          Colors.transparent,
-        ],
-        stops: const <double>[0.0, 0.45, 1.0],
-      ).createShader(Rect.fromCircle(center: center, radius: radius));
-    canvas.drawCircle(center, radius, haloPaint);
+    // Subtle calibrated horizontal reference hairline behind the stage deck
+    final double ruleY = size.height * 0.42;
+    final Paint rulePaint = Paint()
+      ..color = palette.borderSubtle.withValues(
+        alpha: (palette.isDark ? 0.48 : 0.65),
+      )
+      ..strokeWidth = 0.8;
+    canvas.drawLine(Offset(16, ruleY), Offset(size.width - 16, ruleY), rulePaint);
 
-    // 2. Delicate sweeping golden acoustic wave lines inspired by the logo ribbons
-    final Path waveA = Path()
-      ..moveTo(-10, size.height * 0.72)
-      ..cubicTo(
-        size.width * 0.28,
-        size.height * 0.90,
-        size.width * 0.65,
-        size.height * 0.18,
-        size.width + 10,
-        size.height * 0.36,
+    // Restrained champagne brass accent line when actively recording or playing
+    if (activity > 0.02) {
+      final Paint accentPaint = Paint()
+        ..color = palette.goldMid.withValues(alpha: 0.18 + 0.34 * activity)
+        ..strokeWidth = 1.2;
+      final double span = size.width * (0.28 + 0.44 * activity);
+      final double startX = (size.width - span) * 0.5;
+      canvas.drawLine(
+        Offset(startX, ruleY),
+        Offset(startX + span, ruleY),
+        accentPaint,
       );
-
-    final Path waveB = Path()
-      ..moveTo(-10, size.height * 0.78)
-      ..cubicTo(
-        size.width * 0.34,
-        size.height * 0.54,
-        size.width * 0.72,
-        size.height * 0.86,
-        size.width + 10,
-        size.height * 0.46,
-      );
-
-    final Paint ribbonPaintA = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2
-      ..shader = LinearGradient(
-        colors: <Color>[
-          palette.goldDeep.withValues(alpha: 0.05),
-          palette.goldBright.withValues(
-            alpha: (palette.isDark ? 0.24 : 0.16) + 0.14 * glowIntensity,
-          ),
-          palette.goldMid.withValues(alpha: 0.06),
-        ],
-      ).createShader(Offset.zero & size);
-
-    final Paint ribbonPaintB = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.85
-      ..color = palette.goldMid.withValues(
-        alpha: (palette.isDark ? 0.13 : 0.09) + 0.08 * glowIntensity,
-      );
-
-    canvas.drawPath(waveA, ribbonPaintA);
-    canvas.drawPath(waveB, ribbonPaintB);
+    }
   }
 
   @override
-  bool shouldRepaint(covariant _VelvetRibbonPainter oldDelegate) {
+  bool shouldRepaint(covariant _EditorialStageRulePainter oldDelegate) {
     return oldDelegate.palette != palette ||
-        (oldDelegate.glowIntensity - glowIntensity).abs() > 0.01;
+        (oldDelegate.activity - activity).abs() > 0.02;
   }
 }
 
-/// Velvet charcoal container with subtle translucent gold border and optional glow.
+/// Editorial matte card surface (`#FAF6EE` light / `#25201F` dark) with crisp
+/// 1px hairline border and deliberate `12px` architectural corner radius.
 class VelvetCard extends StatelessWidget {
   const VelvetCard({
     required this.child,
     this.padding = const EdgeInsets.all(16),
-    this.borderRadius = 20,
+    this.borderRadius = AtelierRadius.card,
     this.highlighted = false,
     this.dangerBorder = false,
     super.key,
@@ -204,37 +155,34 @@ class VelvetCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final AtelierPalette p = context.atelier;
     final Color borderColor = dangerBorder
-        ? p.recordCrimson.withValues(alpha: 0.75)
-        : (highlighted ? p.goldHairlineStrong : p.goldHairline);
+        ? p.recordCrimson.withValues(alpha: 0.72)
+        : (highlighted
+            ? p.goldMid.withValues(alpha: p.isDark ? 0.68 : 0.85)
+            : p.borderSubtle);
 
     return Container(
       padding: padding,
       decoration: BoxDecoration(
-        gradient: p.velvetCardGradient,
+        color: p.surface,
         borderRadius: BorderRadius.circular(borderRadius),
-        border: Border.all(color: borderColor),
-        boxShadow: highlighted && p.isDark
-            ? <BoxShadow>[
-                BoxShadow(
-                  color: p.goldMid.withValues(alpha: 0.12),
-                  blurRadius: 18,
-                  spreadRadius: -4,
-                ),
-              ]
-            : null,
+        border: Border.all(
+          color: borderColor,
+          width: (highlighted || dangerBorder) ? 1.15 : 1.0,
+        ),
       ),
       child: child,
     );
   }
 }
 
-/// Signature tactile Liquid Gold primary action button.
+/// Signature matte Deep Oxblood (`#56152B`) primary action button with warm
+/// ivory ink (`#F1EBDD`) and zero metallic gradients or outer drop shadows.
 class LiquidGoldButton extends StatelessWidget {
   const LiquidGoldButton({
     required this.label,
     required this.onPressed,
     this.icon,
-    this.height = 48,
+    this.height = 46,
     this.danger = false,
     super.key,
   });
@@ -250,73 +198,60 @@ class LiquidGoldButton extends StatelessWidget {
     final AtelierPalette p = context.atelier;
     final bool enabled = onPressed != null;
 
-    final Gradient bgGradient = danger
-        ? LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: <Color>[
-              p.recordCrimson,
-              const Color(0xFF8C1422),
-            ],
-          )
-        : p.liquidGoldGradient;
+    final Color bgColor = !enabled
+        ? p.disabledBg
+        : (danger ? p.recordCrimson : p.crimsonAccent);
+    final Color fgColor = !enabled
+        ? p.disabledFg
+        : (danger ? const Color(0xFFFFFFFF) : p.onBurgundy);
+    final Color borderColor = !enabled
+        ? p.borderSubtle
+        : (danger
+            ? p.recordCrimson
+            : p.goldMid.withValues(alpha: p.isDark ? 0.40 : 0.28));
 
-    final Color fgColor = danger ? const Color(0xFFFFFFFF) : p.onGoldInk;
-
-    return Opacity(
-      opacity: enabled ? 1.0 : 0.42,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: bgGradient,
-          borderRadius: BorderRadius.circular(15),
-          boxShadow: enabled && p.isDark
-              ? <BoxShadow>[
-                  BoxShadow(
-                    color: (danger ? p.recordCrimson : p.goldMid)
-                        .withValues(alpha: 0.28),
-                    blurRadius: 14,
-                    offset: const Offset(0, 4),
-                  ),
-                ]
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(AtelierRadius.control),
+        border: Border.all(color: borderColor),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AtelierRadius.control),
+          onTap: enabled
+              ? () {
+                  unawaited(HapticFeedback.mediumImpact());
+                  onPressed?.call();
+                }
               : null,
-        ),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(15),
-            onTap: enabled
-                ? () {
-                    unawaited(HapticFeedback.mediumImpact());
-                    onPressed?.call();
-                  }
-                : null,
-            child: SizedBox(
-              height: height,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    if (icon != null) ...<Widget>[
-                      Icon(icon, size: 19, color: fgColor),
-                      const SizedBox(width: 8),
-                    ],
-                    Flexible(
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.3,
-                          color: fgColor,
-                        ),
+          child: SizedBox(
+            height: height,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (icon != null) ...<Widget>[
+                    Icon(icon, size: 18, color: fgColor),
+                    const SizedBox(width: 8),
+                  ],
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.15,
+                        color: fgColor,
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -326,7 +261,8 @@ class LiquidGoldButton extends StatelessWidget {
   }
 }
 
-/// Selectable velvet/gold pill chip for style presets, reverb spaces, and A/B toggle.
+/// Architectural 6px-radius selector chip (oxblood active state + neutral
+/// hairline idle state) — breaking repetitive pill-shaped AI dashboards.
 class GoldPillChip extends StatelessWidget {
   const GoldPillChip({
     required this.label,
@@ -347,28 +283,24 @@ class GoldPillChip extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AtelierRadius.chip),
         onTap: () {
           unawaited(HapticFeedback.selectionClick());
           onTap();
         },
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
+          duration: const Duration(milliseconds: 150),
           curve: Curves.easeOut,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          constraints: const BoxConstraints(minHeight: 36),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
           decoration: BoxDecoration(
-            gradient: selected
-                ? LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: <Color>[p.crimsonAccent, p.stageHaloTop],
-                  )
-                : null,
-            color: selected ? null : p.surfaceElevated,
-            borderRadius: BorderRadius.circular(12),
+            color: selected ? p.crimsonAccent : p.surfaceElevated,
+            borderRadius: BorderRadius.circular(AtelierRadius.chip),
             border: Border.all(
-              color: selected ? p.goldMid : p.goldHairline,
-              width: selected ? 1.2 : 1.0,
+              color: selected
+                  ? (p.isDark ? p.goldMid.withValues(alpha: 0.6) : p.crimsonAccent)
+                  : p.borderSubtle,
+              width: 1.0,
             ),
           ),
           child: Row(
@@ -380,16 +312,14 @@ class GoldPillChip extends StatelessWidget {
                   size: 14,
                   color: selected ? p.goldBright : p.textSecondary,
                 ),
-                const SizedBox(width: 5),
+                const SizedBox(width: 6),
               ],
               Text(
                 label,
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                  color: selected
-                      ? (p.isDark ? p.goldBright : const Color(0xFFFFFFFF))
-                      : p.textSecondary,
+                  color: selected ? p.onBurgundy : p.textPrimary,
                 ),
               ),
             ],
@@ -400,7 +330,8 @@ class GoldPillChip extends StatelessWidget {
   }
 }
 
-/// Compact tabular-figure meter pill (`LUFS`, `PEAK`, `GR`) for the acoustic stage.
+/// Fixed-height tabular-figure acoustic readout cell (`LUFS`, `PEAK`, `GR`)
+/// with crisp `6px` technical framing (zero jitter during 30 Hz playback updates).
 class StudioMeterPill extends StatelessWidget {
   const StudioMeterPill({
     required this.label,
@@ -417,14 +348,15 @@ class StudioMeterPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final AtelierPalette p = context.atelier;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      height: 32,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
       decoration: BoxDecoration(
-        color: p.surfaceElevated.withValues(alpha: 0.9),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: p.goldHairline),
+        color: p.surfaceElevated,
+        borderRadius: BorderRadius.circular(AtelierRadius.chip),
+        border: Border.all(color: p.borderSubtle),
       ),
       child: Row(
-        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
           if (dotColor != null) ...<Widget>[
             Container(
@@ -435,21 +367,28 @@ class StudioMeterPill extends StatelessWidget {
                 color: dotColor,
               ),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 5),
           ],
           Text(
             label,
+            maxLines: 1,
+            softWrap: false,
             style: TextStyle(
-              fontSize: 10,
+              fontSize: 9.5,
               fontWeight: FontWeight.w700,
-              letterSpacing: 0.8,
+              letterSpacing: 0.4,
               color: p.textMuted,
             ),
           ),
           const SizedBox(width: 5),
-          Text(
-            value,
-            style: AtelierTypography.meterValue(p, size: 11.5),
+          Flexible(
+            child: Text(
+              value,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              style: AtelierTypography.meterValue(p, size: 11),
+            ),
           ),
         ],
       ),

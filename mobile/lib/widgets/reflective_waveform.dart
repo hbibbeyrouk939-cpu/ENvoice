@@ -7,13 +7,10 @@ import 'package:flutter/services.dart';
 
 import '../theme/atelier_theme.dart';
 
-/// Dual-layer Liquid Gold studio waveform with glossy horizon reflection,
-/// derived from the Atelier Voice branding emblem:
-///   - Live recording mode: maintains a smooth 64-bar scrolling amplitude trail.
-///   - Loaded track mode: renders extracted Float32 peaks with Liquid Gold
-///     played bars, glowing vertical playhead, lower reflection fade, and
-///     tap + horizontal-drag scrubbing.
-///   - Idle mode: subtle symmetrical studio bars resting on the gold horizon.
+/// Precision editorial audio waveform for VELVET EDITORIAL & VELVET NOIR.
+///
+/// Renders crisp studio amplitude bars with an understated floor mirror and
+/// calibrated vertical playhead cursor — zero neon blur or shiny gradients.
 class ReflectiveWaveform extends StatefulWidget {
   const ReflectiveWaveform({
     required this.peaks,
@@ -22,7 +19,7 @@ class ReflectiveWaveform extends StatefulWidget {
     required this.isLoaded,
     required this.liveLevel,
     this.onSeekRatio,
-    this.height = 104,
+    this.height = 100,
     super.key,
   });
 
@@ -87,7 +84,7 @@ class _ReflectiveWaveformState extends State<ReflectiveWaveform> {
               constraints.maxWidth,
             ),
             child: CustomPaint(
-              painter: _ReflectiveWaveformPainter(
+              painter: _EditorialWaveformPainter(
                 palette: p,
                 peaks: widget.peaks,
                 liveHistory: List<double>.unmodifiable(_liveHistory),
@@ -104,8 +101,8 @@ class _ReflectiveWaveformState extends State<ReflectiveWaveform> {
   }
 }
 
-class _ReflectiveWaveformPainter extends CustomPainter {
-  const _ReflectiveWaveformPainter({
+class _EditorialWaveformPainter extends CustomPainter {
+  const _EditorialWaveformPainter({
     required this.palette,
     required this.peaks,
     required this.liveHistory,
@@ -127,80 +124,40 @@ class _ReflectiveWaveformPainter extends CustomPainter {
       return;
     }
 
-    // Horizon separates upper primary bars (68%) from lower studio floor reflection (32%)
-    final double horizonY = size.height * 0.68;
+    final double horizonY = size.height * 0.70;
     final double maxUpperHeight = horizonY - 8.0;
     final double maxReflectHeight = (size.height - horizonY) - 4.0;
 
-    // 1. Subtle golden studio horizon shimmer line
+    // 1. Crisp studio horizon baseline
     final Paint horizonPaint = Paint()
       ..strokeWidth = 0.9
-      ..shader = LinearGradient(
-        colors: <Color>[
-          Colors.transparent,
-          palette.goldMid.withValues(alpha: palette.isDark ? 0.35 : 0.24),
-          palette.goldBright.withValues(alpha: palette.isDark ? 0.52 : 0.34),
-          palette.goldMid.withValues(alpha: palette.isDark ? 0.35 : 0.24),
-          Colors.transparent,
-        ],
-      ).createShader(Rect.fromLTWH(0, horizonY - 1, size.width, 2));
+      ..color = palette.borderStrong.withValues(alpha: 0.75);
     canvas.drawLine(
       Offset(0, horizonY),
       Offset(size.width, horizonY),
       horizonPaint,
     );
 
-    // 2. Choose active bar series: Live Recording -> Loaded Peaks -> Idle Ambient
+    // 2. Bar data series
     final List<double> bars = _resolveBars();
     final int count = bars.length;
     final double stepX = size.width / count;
-    final double barWidth = (stepX * 0.56).clamp(2.0, 4.4);
-    final Radius barRadius = Radius.circular(barWidth * 0.5);
+    final double barWidth = (stepX * 0.54).clamp(1.8, 3.8);
+    const Radius barRadius = Radius.circular(1.5);
 
-    final Shader activeUpperShader = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: isRecording
-          ? <Color>[
-              palette.goldBright,
-              palette.goldMid,
-              palette.recordCrimson,
-            ]
-          : <Color>[
-              palette.goldBright,
-              palette.goldMid,
-              palette.goldDeep,
-            ],
-    ).createShader(Rect.fromLTWH(0, 6, size.width, maxUpperHeight));
+    final Color activeColor = isRecording
+        ? palette.recordCrimson
+        : (palette.isDark ? palette.goldMid : palette.crimsonAccent);
+    final Color inactiveColor = palette.isDark
+        ? palette.borderStrong.withValues(alpha: 0.85)
+        : palette.borderStrong.withValues(alpha: 0.90);
 
-    final Paint activeUpperPaint = Paint()..shader = activeUpperShader;
-    final Paint inactiveUpperPaint = Paint()
-      ..color = palette.goldMid.withValues(alpha: palette.isDark ? 0.23 : 0.20);
-
-    final Shader activeReflectShader = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: <Color>[
-        (isRecording ? palette.recordCrimson : palette.goldMid)
-            .withValues(alpha: palette.isDark ? 0.34 : 0.22),
-        Colors.transparent,
-      ],
-    ).createShader(
-      Rect.fromLTWH(0, horizonY + 1.5, size.width, maxReflectHeight),
-    );
-    final Paint activeReflectPaint = Paint()..shader = activeReflectShader;
-
+    final Paint activeUpperPaint = Paint()..color = activeColor;
+    final Paint inactiveUpperPaint = Paint()..color = inactiveColor;
+    final Paint activeReflectPaint = Paint()
+      ..color = activeColor.withValues(alpha: palette.isDark ? 0.24 : 0.18);
     final Paint inactiveReflectPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: <Color>[
-          palette.goldDeep.withValues(alpha: palette.isDark ? 0.11 : 0.08),
-          Colors.transparent,
-        ],
-      ).createShader(
-        Rect.fromLTWH(0, horizonY + 1.5, size.width, maxReflectHeight),
-      );
+      ..color = inactiveColor.withValues(alpha: 0.22);
 
     final int playedCutoff = isRecording
         ? count
@@ -208,27 +165,28 @@ class _ReflectiveWaveformPainter extends CustomPainter {
 
     for (int i = 0; i < count; i++) {
       final double amp = bars[i].clamp(0.05, 1.0);
-      final double upperH = math.max(4.0, amp * maxUpperHeight);
-      final double reflH = math.max(2.5, amp * maxReflectHeight * 0.85);
+      final double upperH = math.max(3.5, amp * maxUpperHeight);
+      final double reflH = math.max(2.0, amp * maxReflectHeight * 0.75);
       final double cx = (i + 0.5) * stepX;
       final bool isActive = i <= playedCutoff;
 
-      // Primary upper studio bar rising from the golden horizon
       final RRect upperRect = RRect.fromRectAndCorners(
-        Rect.fromLTWH(cx - barWidth * 0.5, horizonY - upperH - 1.5, barWidth, upperH),
+        Rect.fromLTWH(
+          cx - barWidth * 0.5,
+          horizonY - upperH - 1.2,
+          barWidth,
+          upperH,
+        ),
         topLeft: barRadius,
         topRight: barRadius,
-        bottomLeft: const Radius.circular(1.0),
-        bottomRight: const Radius.circular(1.0),
       );
       canvas.drawRRect(
         upperRect,
         isActive ? activeUpperPaint : inactiveUpperPaint,
       );
 
-      // Soft mirrored floor reflection below the horizon
       final RRect reflRect = RRect.fromRectAndCorners(
-        Rect.fromLTWH(cx - barWidth * 0.5, horizonY + 2.0, barWidth, reflH),
+        Rect.fromLTWH(cx - barWidth * 0.5, horizonY + 1.8, barWidth, reflH),
         bottomLeft: barRadius,
         bottomRight: barRadius,
       );
@@ -238,31 +196,33 @@ class _ReflectiveWaveformPainter extends CustomPainter {
       );
     }
 
-    // 3. Glowing vertical golden playhead cursor when a track is loaded
+    // 3. Sharp vertical playhead cursor (zero glow blur)
     if (isLoaded && !isRecording) {
-      final double playheadX = (progress * size.width).clamp(1.5, size.width - 1.5);
+      final double playheadX =
+          (progress * size.width).clamp(1.5, size.width - 1.5);
 
-      final Paint glowLine = Paint()
-        ..color = palette.goldMid.withValues(alpha: 0.28)
-        ..strokeWidth = 6.0;
-      canvas.drawLine(
-        Offset(playheadX, 4.0),
-        Offset(playheadX, horizonY + maxReflectHeight * 0.45),
-        glowLine,
-      );
+      final Color cursorColor =
+          palette.isDark ? palette.goldBright : palette.crimsonAccent;
 
       final Paint crispLine = Paint()
-        ..color = palette.goldBright
-        ..strokeWidth = 1.7
+        ..color = cursorColor
+        ..strokeWidth = 1.6
         ..strokeCap = StrokeCap.round;
       canvas.drawLine(
-        Offset(playheadX, 4.0),
-        Offset(playheadX, horizonY + maxReflectHeight * 0.45),
+        Offset(playheadX, 5.0),
+        Offset(playheadX, horizonY + maxReflectHeight * 0.55),
         crispLine,
       );
 
-      final Paint capPaint = Paint()..color = palette.goldBright;
-      canvas.drawCircle(Offset(playheadX, 4.5), 3.0, capPaint);
+      final Rect headRect = Rect.fromCenter(
+        center: Offset(playheadX, 5.0),
+        width: 7.0,
+        height: 4.5,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(headRect, const Radius.circular(1.5)),
+        Paint()..color = palette.goldMid,
+      );
     }
   }
 
@@ -271,7 +231,6 @@ class _ReflectiveWaveformPainter extends CustomPainter {
       return liveHistory;
     }
     if (isLoaded && peaks.isNotEmpty) {
-      // Visually normalize quiet takes slightly so waveform stays readable while preserving dynamics
       double maxPeak = 0.0;
       for (final double v in peaks) {
         if (v > maxPeak) {
@@ -286,7 +245,6 @@ class _ReflectiveWaveformPainter extends CustomPainter {
       );
     }
 
-    // Calm symmetrical resting silhouette echoing the branding bars
     const int idleCount = 48;
     return List<double>.generate(idleCount, (int i) {
       final double norm = (i / (idleCount - 1)) * 2.0 - 1.0;
@@ -297,7 +255,7 @@ class _ReflectiveWaveformPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _ReflectiveWaveformPainter oldDelegate) {
+  bool shouldRepaint(covariant _EditorialWaveformPainter oldDelegate) {
     return oldDelegate.palette != palette ||
         oldDelegate.isRecording != isRecording ||
         oldDelegate.isLoaded != isLoaded ||

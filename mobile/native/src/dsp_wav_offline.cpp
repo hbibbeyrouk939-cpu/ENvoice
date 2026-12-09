@@ -224,6 +224,13 @@ ATELIER_API int32_t atelier_dsp_export_wav(
     }
   }
 
+  // Query exact ITU-R BS.1770-4 two-pass gated Integrated LUFS across entire file
+  // (never returns -120.0 when track ends with silence or reverb tail!)
+  const float integrated_lufs = atelier_dsp_get_integrated_lufs(dsp);
+  if (integrated_lufs > atelier::dsp::kMinDbfs + 1.0f) {
+    last_lufs = integrated_lufs;
+  }
+
   atelier_dsp_destroy(dsp);
 
   const int32_t fin_rc = writer.finalize();

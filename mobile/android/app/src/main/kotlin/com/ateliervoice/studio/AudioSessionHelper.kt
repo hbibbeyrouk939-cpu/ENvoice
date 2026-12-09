@@ -123,15 +123,16 @@ class AudioSessionHelper(context: Context) {
             else -> "default_non_sco"
         }
 
-        // Deterministic InputPreset fallback cascade (explicitly omits VOICE_COMMUNICATION = 7)
-        val presetCascade = buildList {
-            if (supportsUnprocessed) {
-                add(INPUT_PRESET_UNPROCESSED)
-            }
-            add(INPUT_PRESET_VOICE_RECOGNITION)
-            add(INPUT_PRESET_VOICE_PERFORMANCE)
-            add(INPUT_PRESET_GENERIC)
-        }
+        // Audiophile InputPreset fallback cascade (permanently omits VOICE_COMMUNICATION = 7).
+        // Always tries UNPROCESSED first (Oboe's 450 ms digital-silence watchdog handles any
+        // OEM ROM bug), followed by VOICE_PERFORMANCE -> GENERIC -> VOICE_RECOGNITION so
+        // Samsung's speech-recognition AGC / band-limiting is only used as a last resort.
+        val presetCascade = listOf(
+            INPUT_PRESET_UNPROCESSED,
+            INPUT_PRESET_VOICE_PERFORMANCE,
+            INPUT_PRESET_GENERIC,
+            INPUT_PRESET_VOICE_RECOGNITION,
+        )
 
         return mapOf(
             "apiLevel" to Build.VERSION.SDK_INT,

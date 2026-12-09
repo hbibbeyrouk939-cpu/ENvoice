@@ -27,11 +27,14 @@ import java.util.concurrent.Executors
  *      (48 kHz Float32 audio extraction + lossless MP4 video stream-copy remuxing).
  *   3. `com.ateliervoice.studio/media_picker` -> Native Android SAF document picker
  *      (zero third-party plugin issues, Android 8-17 scoped-storage compliant).
+ *   4. `com.ateliervoice.studio/storage` -> StudioStorageManager
+ *      (custom SAF export folder picker, MediaStore Download/ENvoice save, FileProvider share).
  */
 class MainActivity : FlutterActivity() {
 
     private lateinit var audioSessionHelper: AudioSessionHelper
     private lateinit var videoRemuxManager: VideoRemuxManager
+    private lateinit var studioStorageManager: StudioStorageManager
 
     private val mainHandler: Handler = Handler(Looper.getMainLooper())
     private val pickerExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
@@ -39,12 +42,15 @@ class MainActivity : FlutterActivity() {
     }
     private var pendingPickerResult: MethodChannel.Result? = null
     private var pendingAllowedExtensions: Set<String> = emptySet()
+    private var pendingFolderResult: MethodChannel.Result? = null
 
     companion object {
         const val AUDIO_SESSION_CHANNEL = "com.ateliervoice.studio/audio_session"
         const val VIDEO_REMUX_CHANNEL = "com.ateliervoice.studio/video_remux"
         const val MEDIA_PICKER_CHANNEL = "com.ateliervoice.studio/media_picker"
+        const val STORAGE_CHANNEL = "com.ateliervoice.studio/storage"
         private const val REQ_PICK_MEDIA = 48120
+        private const val REQ_PICK_FOLDER = 48121
         private const val COPY_BUFFER_BYTES = 64 * 1024
 
         private val MIME_EXTENSION_FALLBACK = mapOf(
@@ -69,6 +75,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         audioSessionHelper = AudioSessionHelper(applicationContext)
         videoRemuxManager = VideoRemuxManager(applicationContext)
+        studioStorageManager = StudioStorageManager(applicationContext)
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -125,7 +132,7 @@ class MainActivity : FlutterActivity() {
                     val sourceVideoPath = call.argument<String>("sourceVideoPath")
                     val masteredWavPath = call.argument<String>("masteredWavPath")
                     val outputMp4Path = call.argument<String>("outputMp4Path")
-                    val audioBitrateKbps = call.argument<Int>("audioBitrateKbps") ?: 256
+                    val audioBitrateKbps = call.argument<Int>("audioBitrateKbps") ?: 320
                     val trimAudioToVideo = call.argument<Boolean>("trimAudioToVideo") ?: false
                     if (sourceVideoPath.isNullOrBlank() ||
                         masteredWavPath.isNullOrBlank() ||
@@ -200,11 +207,104 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            STORAGE_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getExportDestination" -> {
+                    result.success(studioStorageManager.getExportDestination())
+                }
+                "pickExportFolder" -> {
+                    if (pendingFolderResult != null) {
+                        result.error("FOLDER_PICKER_BUSY", "Folder picker is already active.", null)
+                        return@setMethodCallHandler
+                    }
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                        addFlags(
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                                Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
+                        )
+                    }
+                    pendingFolderResult = result
+                    try {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQ_PICK_FOLDER)
+                    } catch (exc: Exception) {
+                        pendingFolderResult = null
+                        result.error("FOLDER_PICKER_FAILED", exc.message, null)
+                    }
+                }
+                "clearCustomExportFolder" -> {
+                    result.success(studioStorageManager.clearCustomExportFolder())
+                }
+                "saveFileToDevice" -> {
+                    val sourcePath = call.argument<String>("sourcePath")
+                    val fileName = call.argument<String>("fileName")
+                    val mimeType = call.argument<String>("mimeType")
+                    if (sourcePath.isNullOrBlank()) {
+                        result.error("INVALID_ARGS", "sourcePath is required", null)
+                    } else {
+                        studioStorageManager.saveFileToDeviceAsync(
+                            sourcePath = sourcePath,
+                            preferredFileName = fileName,
+                            mimeTypeOverride = mimeType,
+                            result = result,
+                        )
+                    }
+                }
+                "shareFile" -> {
+                    val sourcePath = call.argument<String>("sourcePath")
+                    val title = call.argument<String>("chooserTitle")
+                    val mimeType = call.argument<String>("mimeType")
+                    if (sourcePath.isNullOrBlank()) {
+                        result.error("INVALID_ARGS", "sourcePath is required", null)
+                    } else {
+                        studioStorageManager.shareFileAsync(
+                            activity = this,
+                            sourcePath = sourcePath,
+                            chooserTitle = title,
+                            mimeTypeOverride = mimeType,
+                            result = result,
+                        )
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+
+        if (requestCode == REQ_PICK_FOLDER) {
+            val callback = pendingFolderResult ?: return
+            pendingFolderResult = null
+            if (resultCode != Activity.RESULT_OK) {
+                callback.success(null)
+                return
+            }
+            val treeUri: Uri? = data?.data
+            if (treeUri == null) {
+                callback.success(null)
+                return
+            }
+            try {
+                callback.success(studioStorageManager.persistPickedFolder(treeUri))
+            } catch (exc: Exception) {
+                callback.error(
+                    "FOLDER_PERSIST_FAILED",
+                    exc.message ?: "Failed to persist selected export folder.",
+                    null,
+                )
+            }
+            return
+        }
+
         if (requestCode != REQ_PICK_MEDIA) {
             return
         }
@@ -309,8 +409,8 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun sanitizeFileName(raw: String): String {
-        val justName = raw.substringAfterLast('/').substringAfterLast('\').trim()
-        val cleaned = justName.replace(Regex("[^A-Za-z0-9\u0600-\u06FF._ -]+"), "_")
+        val justName = raw.substringAfterLast('/').substringAfterLast('\\').trim()
+        val cleaned = justName.replace(Regex("[^A-Za-z0-9\\u0600-\\u06FF._ -]+"), "_")
         return if (cleaned.isBlank() || cleaned == "." || cleaned == "..") {
             "studio_media"
         } else {
@@ -328,7 +428,12 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         pendingPickerResult?.success(null)
         pendingPickerResult = null
+        pendingFolderResult?.success(null)
+        pendingFolderResult = null
         pickerExecutor.shutdownNow()
+        if (::studioStorageManager.isInitialized) {
+            studioStorageManager.shutdown()
+        }
         if (::videoRemuxManager.isInitialized) {
             videoRemuxManager.shutdown()
         }

@@ -446,18 +446,21 @@ class WavWriter {
         for (int32_t i = 0; i < batch; ++i) {
           const float s = std::isfinite(interleaved[idx + i]) ? interleaved[idx + i] : 0.0f;
           const double clamped = std::clamp<double>(static_cast<double>(s), -1.0, 1.0);
+          // Mastering-grade 1-LSB Triangular PDF (TPDF) dither eliminates quantization distortion
+          const double dither = nextTpdfUnit();
           const int32_t q = std::clamp<int32_t>(
-              static_cast<int32_t>(std::llround(clamped * 32767.0)), -32768, 32767);
+              static_cast<int32_t>(std::llround(clamped * 32767.0 + dither)), -32768, 32767);
           writeU16LE(dst, static_cast<uint16_t>(static_cast<int16_t>(q)));
           dst += 2;
         }
       } else {
-        // ATELIER_WAV_PCM24 (24-bit signed little-endian)
+        // ATELIER_WAV_PCM24 (24-bit signed little-endian with 1-LSB TPDF dither)
         for (int32_t i = 0; i < batch; ++i) {
           const float s = std::isfinite(interleaved[idx + i]) ? interleaved[idx + i] : 0.0f;
           const double clamped = std::clamp<double>(static_cast<double>(s), -1.0, 1.0);
+          const double dither = nextTpdfUnit();
           const int32_t q = std::clamp<int32_t>(
-              static_cast<int32_t>(std::llround(clamped * 8388607.0)), -8388608, 8388607);
+              static_cast<int32_t>(std::llround(clamped * 8388607.0 + dither)), -8388608, 8388607);
           dst[0] = static_cast<uint8_t>(q & 0xFF);
           dst[1] = static_cast<uint8_t>((q >> 8) & 0xFF);
           dst[2] = static_cast<uint8_t>((q >> 16) & 0xFF);
@@ -597,7 +600,25 @@ class WavWriter {
   int64_t framesWritten() const noexcept { return frames_written_; }
 
  private:
+  // Fast deterministic xorshift64* PRNG producing triangular PDF in [-1.0, +1.0] LSB
+  inline double nextTpdfUnit() noexcept {
+    const double u1 = nextUniformUnit();
+    const double u2 = nextUniformUnit();
+    return u1 - u2;
+  }
+
+  inline double nextUniformUnit() noexcept {
+    uint64_t x = dither_state_;
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    dither_state_ = x;
+    const uint64_t val = x * 2685821657736338717ULL;
+    return static_cast<double>(val >> 11) * (1.0 / 9007199254740992.0);
+  }
+
   std::FILE* fp_ = nullptr;
+  uint64_t dither_state_ = 0x9E3779B97F4A7C15ULL;
   std::string final_path_{};
   std::string tmp_path_{};
   int32_t sample_rate_ = 48000;

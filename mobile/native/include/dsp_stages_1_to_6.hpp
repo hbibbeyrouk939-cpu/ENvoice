@@ -16,7 +16,9 @@
 namespace atelier::dsp {
 
 // =============================================================================
-// Stage 3 Specification: 6 Dolby On-Style Signature Curves (@ 48 kHz)
+// Stage 3 Specification: 6 Studio Signature Vocal Curves (@ 48 kHz)
+//   - NATURAL: 100% transparent unity reference (preserves raw capture/source)
+//   - STANDARD / THUMP / AMPED / LYRIC / DEEP: unmistakable broadcast voicings
 // =============================================================================
 struct StyleEqBandSpec {
   enum class Type : uint8_t { kNone = 0, kPeak = 1, kHighShelf = 2 };
@@ -27,10 +29,10 @@ struct StyleEqBandSpec {
 };
 
 struct StylePresetSpec {
-  double hpf_hz = 60.0;
+  double hpf_hz = 50.0;
   double comp_ratio = 2.5;
   double comp_attack_ms = 12.0;
-  double base_warmth = 0.05;
+  double base_warmth = 0.0;
   double deesser_sensitivity_boost_db = 0.0;
   std::array<StyleEqBandSpec, 4> bands{};
 };
@@ -39,92 +41,98 @@ inline constexpr StylePresetSpec styleSpecFor(int32_t preset) noexcept {
   using T = StyleEqBandSpec::Type;
   switch (preset) {
     case ATELIER_STYLE_NATURAL:
+      // Studio Reference: flat 0 dB tonal curve, gentle 42 Hz sub-rumble protection only
       return StylePresetSpec{
-          .hpf_hz = 60.0,
+          .hpf_hz = 42.0,
           .comp_ratio = 1.8,
-          .comp_attack_ms = 12.0,
+          .comp_attack_ms = 14.0,
           .base_warmth = 0.00,
           .deesser_sensitivity_boost_db = 0.0,
           .bands = {{
-              {T::kPeak, 280.0, 1.3, -1.0},
-              {T::kPeak, 4000.0, 1.1, +1.0},
+              {T::kNone, 1000.0, 1.0, 0.0},
+              {T::kNone, 1000.0, 1.0, 0.0},
               {T::kNone, 1000.0, 1.0, 0.0},
               {T::kNone, 1000.0, 1.0, 0.0},
           }},
       };
 
     case ATELIER_STYLE_THUMP:
+      // Punchy Chest: rich 105 Hz proximity weight, clean 320 Hz scoop, 4.2 kHz articulation
       return StylePresetSpec{
-          .hpf_hz = 55.0,
-          .comp_ratio = 2.8,
-          .comp_attack_ms = 12.0,
-          .base_warmth = 0.18,
+          .hpf_hz = 52.0,
+          .comp_ratio = 2.9,
+          .comp_attack_ms = 11.0,
+          .base_warmth = 0.22,
           .deesser_sensitivity_boost_db = 0.0,
           .bands = {{
-              {T::kPeak, 100.0, 0.9, +3.5},
-              {T::kPeak, 320.0, 1.2, -2.0},
-              {T::kPeak, 4500.0, 1.0, +1.5},
-              {T::kNone, 1000.0, 1.0, 0.0},
+              {T::kPeak, 105.0, 0.85, +4.0},
+              {T::kPeak, 320.0, 1.25, -2.5},
+              {T::kPeak, 4200.0, 1.0, +2.0},
+              {T::kHighShelf, 11500.0, 0.7071, +0.8},
           }},
       };
 
     case ATELIER_STYLE_AMPED:
+      // High-Energy Broadcast: tight low punch, forward 3.2 kHz cut-through, airy 10 kHz top
       return StylePresetSpec{
           .hpf_hz = 65.0,
-          .comp_ratio = 3.5,
+          .comp_ratio = 3.6,
           .comp_attack_ms = 8.0,
-          .base_warmth = 0.12,
-          .deesser_sensitivity_boost_db = 0.0,
+          .base_warmth = 0.14,
+          .deesser_sensitivity_boost_db = 1.0,
           .bands = {{
-              {T::kPeak, 110.0, 0.9, +2.0},
-              {T::kPeak, 300.0, 1.1, -2.5},
-              {T::kPeak, 3500.0, 1.0, +3.5},
-              {T::kHighShelf, 11000.0, 0.7071, +2.5},
+              {T::kPeak, 115.0, 0.9, +2.5},
+              {T::kPeak, 300.0, 1.15, -3.0},
+              {T::kPeak, 3200.0, 0.95, +4.0},
+              {T::kHighShelf, 10000.0, 0.7071, +3.0},
           }},
       };
 
     case ATELIER_STYLE_LYRIC:
+      // Clear Articulation: intimate diction clarity, crisp consonant detail, protected sibilance
       return StylePresetSpec{
-          .hpf_hz = 80.0,
+          .hpf_hz = 75.0,
           .comp_ratio = 2.2,
           .comp_attack_ms = 12.0,
-          .base_warmth = 0.04,
-          .deesser_sensitivity_boost_db = 2.0,
+          .base_warmth = 0.06,
+          .deesser_sensitivity_boost_db = 2.5,
           .bands = {{
-              {T::kPeak, 250.0, 1.2, -2.0},
-              {T::kPeak, 2800.0, 1.0, +2.5},
-              {T::kHighShelf, 10000.0, 0.7071, +2.0},
+              {T::kPeak, 240.0, 1.2, -2.5},
+              {T::kPeak, 2800.0, 1.0, +3.0},
+              {T::kHighShelf, 9500.0, 0.7071, +2.4},
               {T::kNone, 1000.0, 1.0, 0.0},
           }},
       };
 
     case ATELIER_STYLE_DEEP:
+      // Cinematic Trailer Baritone: commanding 90 Hz chest authority, velvet top rolloff
       return StylePresetSpec{
-          .hpf_hz = 55.0,
-          .comp_ratio = 2.6,
+          .hpf_hz = 48.0,
+          .comp_ratio = 2.7,
           .comp_attack_ms = 12.0,
-          .base_warmth = 0.30,
+          .base_warmth = 0.36,
           .deesser_sensitivity_boost_db = 0.0,
           .bands = {{
-              {T::kPeak, 95.0, 0.85, +4.0},
-              {T::kPeak, 350.0, 1.1, -1.5},
-              {T::kPeak, 3500.0, 1.0, -1.0},
-              {T::kHighShelf, 12000.0, 0.7071, -1.5},
+              {T::kPeak, 90.0, 0.80, +4.8},
+              {T::kPeak, 210.0, 1.10, +1.5},
+              {T::kPeak, 380.0, 1.20, -2.0},
+              {T::kHighShelf, 9500.0, 0.7071, -1.8},
           }},
       };
 
     case ATELIER_STYLE_STANDARD:
     default:
+      // Balanced Broadcast: clean boxiness removal + natural studio presence & silky air
       return StylePresetSpec{
-          .hpf_hz = 60.0,
+          .hpf_hz = 58.0,
           .comp_ratio = 2.5,
           .comp_attack_ms = 12.0,
-          .base_warmth = 0.05,
+          .base_warmth = 0.08,
           .deesser_sensitivity_boost_db = 0.0,
           .bands = {{
-              {T::kPeak, 300.0, 1.2, -1.5},
-              {T::kPeak, 3500.0, 1.0, +1.5},
-              {T::kHighShelf, 10000.0, 0.7071, +1.0},
+              {T::kPeak, 280.0, 1.2, -2.0},
+              {T::kPeak, 3400.0, 1.0, +2.2},
+              {T::kHighShelf, 10500.0, 0.7071, +1.5},
               {T::kNone, 1000.0, 1.0, 0.0},
           }},
       };
@@ -132,11 +140,22 @@ inline constexpr StylePresetSpec styleSpecFor(int32_t preset) noexcept {
 }
 
 // =============================================================================
-// Stage 2: Manual Noise Reduction (RNNoise v0.2 Hook + Downward Expander +
-//          >4.5 kHz Arabic/English Consonant Guard, 480-sample 10 ms frames)
+// Stage 2: 8-Band Spectral Noise Reduction + Impulsive Mouth-Click Suppressor
+//          + >4.5 kHz Arabic/English Consonant Guard (Zero Heap Allocation)
+//
+// Upgrades single-band gate to an 8-band Linkwitz-Riley-style crossover bank
+// (split frequencies: 160, 350, 750, 1500, 3000, 5200, 8500 Hz) where every
+// band tracks its own adaptive minimum-statistics noise floor and applies a
+// smooth Wiener spectral suppression curve — cleaning room hiss & hum EVEN
+// DURING ACTIVE SPEECH without pumping, plus a fast-transient mouth-click
+// detector (2.5-10 kHz impulse guard) that softens clicks without touching
+// Arabic or English consonant pronunciation.
 // =============================================================================
 class Stage2NoiseReducer {
  public:
+  static constexpr size_t kNumSplits = 7;
+  static constexpr size_t kNumBands = kNumSplits + 1;  // 8 full-spectrum bands
+
   Stage2NoiseReducer() noexcept = default;
 
   ~Stage2NoiseReducer() noexcept {
@@ -154,33 +173,57 @@ class Stage2NoiseReducer {
   Stage2NoiseReducer& operator=(const Stage2NoiseReducer&) = delete;
 
   void configure(double sample_rate) noexcept {
-    sample_rate_ = sample_rate;
+    sample_rate_ = std::clamp(sample_rate, 8000.0, 96000.0);
+    constexpr std::array<double, kNumSplits> kSplitHz = {
+        160.0, 350.0, 750.0, 1500.0, 3000.0, 5200.0, 8500.0};
+
     for (size_t ch = 0; ch < ATELIER_MAX_CHANNELS; ++ch) {
-      // Split voice core (<= 4.5 kHz) and fricative/consonant guard (> 4.5 kHz)
-      consonant_lp_[ch].configureLowPass(sample_rate_, 4500.0, 0.7071067811865476);
+      for (size_t s = 0; s < kNumSplits; ++s) {
+        // 2nd-order Butterworth split pairs (complimentary LP + HP)
+        split_lp_[ch][s].configureLowPass(sample_rate_, kSplitHz[s], 0.7071067811865476);
+      }
       speech_band_[ch].configureBandPass(sample_rate_, 1200.0, 0.7);
+      // Mouth-click detector band (2.8 - 10 kHz sharp transient focus)
+      click_hp_[ch].configureHighPass(sample_rate_, 2800.0, 0.7071067811865476);
+      click_lp_[ch].configureLowPass(sample_rate_, 10000.0, 0.7071067811865476);
 #if defined(ATELIER_HAS_RNNOISE)
       if (rnnoise_states_[ch] == nullptr) {
         rnnoise_states_[ch] = rnnoise_create(nullptr);
       }
 #endif
     }
+
+    click_fast_c_ = expCoeffFromMs(0.35, sample_rate_);
+    click_slow_c_ = expCoeffFromMs(14.0, sample_rate_);
+    click_gain_att_ = expCoeffFromMs(0.25, sample_rate_);
+    click_gain_rel_ = expCoeffFromMs(3.5, sample_rate_);
     reset();
   }
 
   void reset() noexcept {
     for (size_t ch = 0; ch < ATELIER_MAX_CHANNELS; ++ch) {
-      consonant_lp_[ch].reset();
+      for (size_t s = 0; s < kNumSplits; ++s) {
+        split_lp_[ch][s].reset();
+      }
+      for (size_t b = 0; b < kNumBands; ++b) {
+        band_noise_floor_db_[ch][b] = -64.0;
+        band_floor_init_[ch][b] = false;
+        band_smoothed_gain_[ch][b] = 1.0;
+      }
       speech_band_[ch].reset();
-      noise_floor_db_[ch] = -58.0;
-      floor_initialized_[ch] = false;
-      smoothed_gain_[ch] = 1.0;
-      speech_env_db_[ch] = -70.0;
+      click_hp_[ch].reset();
+      click_lp_[ch].reset();
+      click_fast_env_[ch] = 1e-6;
+      click_slow_env_[ch] = 1e-6;
+      click_gain_state_[ch] = 1.0;
+      broadband_floor_db_[ch] = -62.0;
+      broadband_init_[ch] = false;
+      expander_gain_[ch] = 1.0;
     }
   }
 
   /* Processes in-place across [num_frames x num_channels] interleaved stereo/mono.
-   * Zero algorithmic latency when amount <= 0.005 (OFF tier). */
+   * Zero algorithmic latency & 100% bit-transparent when amount <= 0.005 (OFF). */
   void processInPlace(
       double* interleaved,
       int32_t num_frames,
@@ -188,164 +231,215 @@ class Stage2NoiseReducer {
       float noise_reduction_amount) noexcept {
     const double amount = static_cast<double>(clampFloat(noise_reduction_amount, 0.0f, 1.0f));
     if (amount <= 0.005) {
-      // Tier 0: OFF — full bypass with 0 ms algorithmic latency
       return;
     }
 
-    // Map 0..1 onto exact blueprint tiers:
-    //   Gentle (0.01..0.33): wet 35-55%, max atten -10 dB, expander OFF
-    //   Medium (0.34..0.66): wet 60-80%, max atten -18 dB, expander -48 dBFS / 2.0:1 / 120 ms
-    //   Strong (0.67..1.00): wet 85-100%, max atten -28 dB, expander -42 dBFS / 3.5:1 / 140 ms
+    // Calibrated 3-tier suppression profiles:
+    //   Gentle (0.01..0.33): natural studio clean, up to -12 dB per-band Wiener, subtle de-click
+    //   Medium (0.34..0.66): broadcast room clean, up to -20 dB per-band + smooth expander
+    //   Strong (0.67..1.00): heavy environment clean, up to -30 dB per-band + firm expander + strong de-click
     double wet_mix = 0.0;
     double max_atten_db = 0.0;
+    double oversubtraction = 1.1;
     bool expander_enabled = false;
-    double exp_thresh_db = -48.0;
+    double exp_thresh_db = -50.0;
     double exp_ratio = 2.0;
-    double exp_release_ms = 120.0;
+    double exp_release_ms = 115.0;
+    double declick_strength = 0.0;
 
     if (amount <= 0.33) {
       const double t = (amount - 0.005) / 0.325;
-      wet_mix = 0.35 + 0.20 * t;
-      max_atten_db = -10.0;
+      wet_mix = 0.45 + 0.25 * t;
+      max_atten_db = -12.0;
+      oversubtraction = 1.15;
       expander_enabled = false;
+      declick_strength = 0.35 + 0.20 * t;
     } else if (amount <= 0.66) {
       const double t = (amount - 0.33) / 0.33;
-      wet_mix = 0.60 + 0.20 * t;
-      max_atten_db = -18.0;
+      wet_mix = 0.72 + 0.18 * t;
+      max_atten_db = -20.0;
+      oversubtraction = 1.45;
       expander_enabled = true;
       exp_thresh_db = -48.0;
-      exp_ratio = 2.0;
+      exp_ratio = 2.2;
       exp_release_ms = 120.0;
+      declick_strength = 0.58 + 0.20 * t;
     } else {
       const double t = (amount - 0.66) / 0.34;
-      wet_mix = 0.85 + 0.15 * t;
-      max_atten_db = -28.0;
+      wet_mix = 0.90 + 0.10 * t;
+      max_atten_db = -30.0;
+      oversubtraction = 1.80;
       expander_enabled = true;
-      exp_thresh_db = -42.0;
-      exp_ratio = 3.5;
-      exp_release_ms = 140.0;
+      exp_thresh_db = -43.0;
+      exp_ratio = 3.2;
+      exp_release_ms = 135.0;
+      declick_strength = 0.78 + 0.22 * t;
     }
 
-    const double attack_coeff = expCoeffFromMs(5.0, sample_rate_);
-    const double release_coeff = expCoeffFromMs(exp_release_ms, sample_rate_);
-    const double min_gain_lin = dbToLinear(max_atten_db);
+    const double gain_att_c = expCoeffFromMs(4.0, sample_rate_);
+    const double gain_rel_c = expCoeffFromMs(55.0, sample_rate_);
+    const double exp_att_c = expCoeffFromMs(6.0, sample_rate_);
+    const double exp_rel_c = expCoeffFromMs(exp_release_ms, sample_rate_);
+    const double min_band_gain = dbToLinear(max_atten_db);
+
+    const int32_t clamped_frames = std::min<int32_t>(num_frames, ATELIER_BLOCK_FRAMES);
 
     for (int32_t ch = 0; ch < num_channels; ++ch) {
       const size_t c = static_cast<size_t>(ch);
 
-      // Compute block RMS in speech-core band and fullband for 10 ms frame tracking
-      double sum_sq_full = 0.0;
-      double sum_sq_speech = 0.0;
-      for (int32_t i = 0; i < num_frames; ++i) {
+      // 1. Decompose chunk into 8 exact complementary bands (sum of bands == original sample!)
+      std::array<double, kNumBands> band_sum_sq{};
+      double full_sum_sq = 0.0;
+      double speech_sum_sq = 0.0;
+
+      for (int32_t i = 0; i < clamped_frames; ++i) {
         const double x = interleaved[i * num_channels + ch];
-        sum_sq_full += x * x;
+        full_sum_sq += x * x;
         const double sp = speech_band_[c].process(x);
-        sum_sq_speech += sp * sp;
-      }
-      const double inv_n = 1.0 / static_cast<double>(std::max<int32_t>(1, num_frames));
-      const double full_rms_db = linearToDb(std::sqrt(sum_sq_full * inv_n));
-      const double speech_rms_db = linearToDb(std::sqrt(sum_sq_speech * inv_n));
+        speech_sum_sq += sp * sp;
 
-      // Minimum-statistics adaptive noise floor tracker (fast down, steady-state upward drift)
-      if (!floor_initialized_[c]) {
-        noise_floor_db_[c] = std::clamp(full_rms_db, -85.0, -34.0);
-        floor_initialized_[c] = true;
-      } else if (full_rms_db < noise_floor_db_[c]) {
-        noise_floor_db_[c] = 0.80 * noise_floor_db_[c] + 0.20 * full_rms_db;
-      } else if (full_rms_db < -34.0 && full_rms_db < noise_floor_db_[c] + 12.0) {
-        noise_floor_db_[c] = 0.96 * noise_floor_db_[c] + 0.04 * full_rms_db;
-      }
-      noise_floor_db_[c] = std::clamp(noise_floor_db_[c], -85.0, -32.0);
-
-      // Smooth speech activity envelope
-      const double env_alpha = (speech_rms_db > speech_env_db_[c]) ? 0.55 : 0.90;
-      speech_env_db_[c] = env_alpha * speech_env_db_[c] + (1.0 - env_alpha) * speech_rms_db;
-
-      // Estimate posterior SNR and speech presence probability (0..1)
-      const double snr_db = full_rms_db - noise_floor_db_[c];
-      const double speech_prob = std::clamp((snr_db - 3.0) / 12.0, 0.0, 1.0);
-
-      // Neural/Wiener-style gain reduction capped at tier max_atten_db
-      double nr_gain_db = (1.0 - speech_prob) * max_atten_db;
-      if (expander_enabled && full_rms_db < exp_thresh_db) {
-        const double below_db = exp_thresh_db - full_rms_db;
-        const double exp_cut_db = -below_db * (exp_ratio - 1.0);
-        nr_gain_db = std::min(nr_gain_db, exp_cut_db);
-      }
-      nr_gain_db = std::clamp(nr_gain_db, max_atten_db, 0.0);
-      const double target_gain = std::max(min_gain_lin, dbToLinear(nr_gain_db));
-
-      // Consonant guard above 4.5 kHz ONLY during active speech above the expander threshold
-      const bool speech_active =
-          (speech_prob > 0.35) && (!expander_enabled || full_rms_db > exp_thresh_db);
-      const double consonant_guard_boost =
-          speech_active ? (0.65 + 0.35 * speech_prob) : 0.0;
-
-#if defined(ATELIER_HAS_RNNOISE)
-      const bool use_rnnoise = (rnnoise_states_[c] != nullptr && num_frames == ATELIER_BLOCK_FRAMES);
-      if (use_rnnoise) {
-        std::array<float, ATELIER_BLOCK_FRAMES> rnn_frame{};
-        for (int32_t i = 0; i < ATELIER_BLOCK_FRAMES; ++i) {
-          // RNNoise expects 16-bit PCM scale (-32768..+32767)
-          rnn_frame[static_cast<size_t>(i)] =
-              static_cast<float>(interleaved[i * num_channels + ch] * 32768.0);
+        double rem = x;
+        for (size_t s = 0; s < kNumSplits; ++s) {
+          const double lp = split_lp_[c][s].process(rem);
+          band_buf_[s][static_cast<size_t>(i)] = lp;
+          band_sum_sq[s] += lp * lp;
+          rem -= lp;
         }
-        const float vad_prob = rnnoise_process_frame(
-            rnnoise_states_[c], rnn_frame.data(), rnn_frame.data());
-        const double active_guard = (vad_prob > 0.40f) ? 1.0 : consonant_guard_boost;
-
-        for (int32_t i = 0; i < num_frames; ++i) {
-          const double dry = interleaved[i * num_channels + ch];
-          const double denoised = static_cast<double>(rnn_frame[static_cast<size_t>(i)]) / 32768.0;
-
-          // Enforce attenuation cap + dry/wet mix
-          const double mixed = dry * (1.0 - wet_mix) + denoised * wet_mix;
-
-          // Smooth expander gate on pauses if Medium/Strong
-          const double env_coeff = (target_gain < smoothed_gain_[c]) ? attack_coeff : release_coeff;
-          smoothed_gain_[c] = env_coeff * smoothed_gain_[c] + (1.0 - env_coeff) * target_gain;
-          const double exp_mult = expander_enabled ? smoothed_gain_[c] : 1.0;
-
-          const double low_part = consonant_lp_[c].process(mixed);
-          const double dry_hi = dry - consonant_lp_[c].process(dry);
-          const double high_part = mixed - low_part;
-          const double guarded_hi = high_part * (1.0 - 0.5 * active_guard) +
-                                    dry_hi * (0.5 * active_guard);
-
-          interleaved[i * num_channels + ch] = (low_part + guarded_hi) * exp_mult;
-        }
-        continue;
+        band_buf_[kNumSplits][static_cast<size_t>(i)] = rem;
+        band_sum_sq[kNumSplits] += rem * rem;
       }
-#endif
 
-      // Built-in zero-allocation real-time noise suppressor + expander + >4.5 kHz consonant guard
-      for (int32_t i = 0; i < num_frames; ++i) {
-        const double dry = interleaved[i * num_channels + ch];
-        const double coeff = (target_gain > smoothed_gain_[c]) ? attack_coeff : release_coeff;
-        smoothed_gain_[c] = coeff * smoothed_gain_[c] + (1.0 - coeff) * target_gain;
+      const double inv_n = 1.0 / static_cast<double>(std::max<int32_t>(1, clamped_frames));
+      const double full_rms_db = linearToDb(std::sqrt(full_sum_sq * inv_n));
+      const double speech_rms_db = linearToDb(std::sqrt(speech_sum_sq * inv_n));
 
-        // Blend dry/wet according to tier
-        const double effective_gain = (1.0 - wet_mix) + wet_mix * smoothed_gain_[c];
+      // Update broadband floor for pause expander
+      if (!broadband_init_[c]) {
+        broadband_floor_db_[c] = std::clamp(full_rms_db, -86.0, -34.0);
+        broadband_init_[c] = true;
+      } else if (full_rms_db < broadband_floor_db_[c]) {
+        broadband_floor_db_[c] = 0.82 * broadband_floor_db_[c] + 0.18 * full_rms_db;
+      } else if (full_rms_db < -32.0 && full_rms_db < broadband_floor_db_[c] + 10.0) {
+        broadband_floor_db_[c] = 0.975 * broadband_floor_db_[c] + 0.025 * full_rms_db;
+      }
+      broadband_floor_db_[c] = std::clamp(broadband_floor_db_[c], -86.0, -32.0);
 
-        // Split around 4.5 kHz so speech consonants stay protected during vocal activity
-        const double low_4k5 = consonant_lp_[c].process(dry);
-        const double high_4k5 = dry - low_4k5;
-        const double hi_gain =
-            effective_gain + (1.0 - effective_gain) * consonant_guard_boost;
+      const double global_snr_db = speech_rms_db - broadband_floor_db_[c];
+      const double speech_prob = std::clamp((global_snr_db - 3.5) / 11.0, 0.0, 1.0);
 
-        interleaved[i * num_channels + ch] = low_4k5 * effective_gain + high_4k5 * hi_gain;
+      // Compute per-band adaptive Wiener gain targets
+      std::array<double, kNumBands> target_band_gain{};
+      for (size_t b = 0; b < kNumBands; ++b) {
+        const double b_rms_db = linearToDb(std::sqrt(band_sum_sq[b] * inv_n));
+
+        if (!band_floor_init_[c][b]) {
+          band_noise_floor_db_[c][b] = std::clamp(b_rms_db, -92.0, -36.0);
+          band_floor_init_[c][b] = true;
+        } else if (b_rms_db < band_noise_floor_db_[c][b]) {
+          // Track downward quickly to lock onto true quiet room noise floor
+          band_noise_floor_db_[c][b] = 0.78 * band_noise_floor_db_[c][b] + 0.22 * b_rms_db;
+        } else if (b_rms_db < band_noise_floor_db_[c][b] + 9.0 && b_rms_db < -34.0) {
+          // Drift upward very slowly only during steady background noise
+          band_noise_floor_db_[c][b] = 0.985 * band_noise_floor_db_[c][b] + 0.015 * b_rms_db;
+        }
+        band_noise_floor_db_[c][b] = std::clamp(band_noise_floor_db_[c][b], -92.0, -34.0);
+
+        // Wiener spectral gain rule: G = max(G_min, 1 - alpha * (N / X))
+        const double band_pwr = std::max(1e-12, band_sum_sq[b] * inv_n);
+        const double noise_lin = dbToLinear(band_noise_floor_db_[c][b]);
+        const double noise_pwr = noise_lin * noise_lin;
+
+        // Slightly gentler oversubtraction in speech core (bands 1..4) and consonant guard (bands 5..6 during speech)
+        double band_alpha = oversubtraction;
+        if (b >= 5 && speech_prob > 0.35) {
+          // Protect >3 kHz Arabic/English fricatives (س، ش، ف، ث، s, f, t, k) during active diction
+          band_alpha *= (1.0 - 0.50 * speech_prob);
+        } else if (b == 0) {
+          // Slightly stronger hum/AC rumble clean below 160 Hz
+          band_alpha *= 1.15;
+        }
+
+        const double wiener = std::clamp(1.0 - band_alpha * (noise_pwr / band_pwr), 0.0, 1.0);
+        // Smooth power-spectral floor shape (sqrt-Wiener avoids harsh musical gating)
+        const double smooth_wiener = std::sqrt(wiener);
+        const double g_band = std::max(min_band_gain, smooth_wiener);
+        target_band_gain[b] = (1.0 - wet_mix) + wet_mix * g_band;
+      }
+
+      // Compute pause expander target
+      double target_exp_gain = 1.0;
+      if (expander_enabled) {
+        const double adaptive_thresh = std::max(exp_thresh_db, broadband_floor_db_[c] + 5.0);
+        if (full_rms_db < adaptive_thresh) {
+          const double below_db = adaptive_thresh - full_rms_db;
+          const double cut_db = std::clamp(-below_db * (exp_ratio - 1.0), max_atten_db, 0.0);
+          target_exp_gain = dbToLinear(cut_db);
+        }
+      }
+
+      // 2. Reconstruct cleaned multi-band signal + apply fast transient mouth-click suppressor
+      for (int32_t i = 0; i < clamped_frames; ++i) {
+        double y = 0.0;
+        for (size_t b = 0; b < kNumBands; ++b) {
+          const double g_t = target_band_gain[b];
+          const double c_g = (g_t > band_smoothed_gain_[c][b]) ? gain_att_c : gain_rel_c;
+          band_smoothed_gain_[c][b] = c_g * band_smoothed_gain_[c][b] + (1.0 - c_g) * g_t;
+          y += band_buf_[b][static_cast<size_t>(i)] * band_smoothed_gain_[c][b];
+        }
+
+        // Smooth pause expander
+        const double c_e = (target_exp_gain > expander_gain_[c]) ? exp_att_c : exp_rel_c;
+        expander_gain_[c] = c_e * expander_gain_[c] + (1.0 - c_e) * target_exp_gain;
+        y *= expander_gain_[c];
+
+        // Zero-latency impulsive mouth-click guard (2.8 - 10 kHz narrow spike attenuation)
+        if (declick_strength > 0.01) {
+          const double hf = click_lp_[c].process(click_hp_[c].process(y));
+          const double ahf = std::abs(hf);
+          click_fast_env_[c] = click_fast_c_ * click_fast_env_[c] + (1.0 - click_fast_c_) * ahf;
+          click_slow_env_[c] = click_slow_c_ * click_slow_env_[c] + (1.0 - click_slow_c_) * ahf;
+
+          // Mouth clicks spike sharply (>4.2x / +12.5 dB above local 14 ms HF vocal bed)
+          const double ratio = click_fast_env_[c] / std::max(click_slow_env_[c], 1e-5);
+          double target_click_g = 1.0;
+          if (ratio > 4.2 && click_fast_env_[c] > 0.004) {
+            const double excess = std::clamp((ratio - 4.2) / 6.0, 0.0, 1.0);
+            target_click_g = 1.0 - (0.82 * declick_strength * excess);
+          }
+          const double cc = (target_click_g < click_gain_state_[c]) ? click_gain_att_ : click_gain_rel_;
+          click_gain_state_[c] = cc * click_gain_state_[c] + (1.0 - cc) * target_click_g;
+
+          // Attenuate ONLY the isolated impulsive click band, preserving vowel/consonant body
+          y -= hf * (1.0 - click_gain_state_[c]);
+        }
+
+        interleaved[i * num_channels + ch] = y;
       }
     }
   }
 
  private:
   double sample_rate_ = 48000.0;
-  std::array<Biquad, ATELIER_MAX_CHANNELS> consonant_lp_{};
+  std::array<std::array<Biquad, kNumSplits>, ATELIER_MAX_CHANNELS> split_lp_{};
+  std::array<std::array<double, ATELIER_BLOCK_FRAMES>, kNumBands> band_buf_{};
+  std::array<std::array<double, kNumBands>, ATELIER_MAX_CHANNELS> band_noise_floor_db_{};
+  std::array<std::array<bool, kNumBands>, ATELIER_MAX_CHANNELS> band_floor_init_{};
+  std::array<std::array<double, kNumBands>, ATELIER_MAX_CHANNELS> band_smoothed_gain_{};
+
   std::array<Biquad, ATELIER_MAX_CHANNELS> speech_band_{};
-  std::array<double, ATELIER_MAX_CHANNELS> noise_floor_db_{-58.0, -58.0};
-  std::array<bool, ATELIER_MAX_CHANNELS> floor_initialized_{false, false};
-  std::array<double, ATELIER_MAX_CHANNELS> smoothed_gain_{1.0, 1.0};
-  std::array<double, ATELIER_MAX_CHANNELS> speech_env_db_{-70.0, -70.0};
+  std::array<Biquad, ATELIER_MAX_CHANNELS> click_hp_{};
+  std::array<Biquad, ATELIER_MAX_CHANNELS> click_lp_{};
+  std::array<double, ATELIER_MAX_CHANNELS> click_fast_env_{1e-6, 1e-6};
+  std::array<double, ATELIER_MAX_CHANNELS> click_slow_env_{1e-6, 1e-6};
+  std::array<double, ATELIER_MAX_CHANNELS> click_gain_state_{1.0, 1.0};
+  double click_fast_c_ = 0.94;
+  double click_slow_c_ = 0.998;
+  double click_gain_att_ = 0.92;
+  double click_gain_rel_ = 0.994;
+
+  std::array<double, ATELIER_MAX_CHANNELS> broadband_floor_db_{-62.0, -62.0};
+  std::array<bool, ATELIER_MAX_CHANNELS> broadband_init_{false, false};
+  std::array<double, ATELIER_MAX_CHANNELS> expander_gain_{1.0, 1.0};
 #if defined(ATELIER_HAS_RNNOISE)
   std::array<DenoiseState*, ATELIER_MAX_CHANNELS> rnnoise_states_{nullptr, nullptr};
 #endif
@@ -393,7 +487,7 @@ class Stage3StyleEq {
 };
 
 // =============================================================================
-// Stage 4: 3-Band Smart Tone EQ + Parallel Sub-Harmonic Warmth (60-140 -> 70-220 Hz)
+// Stage 4: 3-Band Smart Tone EQ + Parallel Analog Tube Warmth (65-240 Hz)
 // =============================================================================
 class Stage4ToneAndWarmth {
  public:
@@ -404,36 +498,36 @@ class Stage4ToneAndWarmth {
       double treble_db,
       double effective_warmth) noexcept {
     warmth_ = std::clamp(effective_warmth, 0.0, 1.0);
-    // Warmth parallel blend: 0 when off, smoothly -24 dB .. -12 dB when active
+    // Audible, lush analog warmth parallel bus: 0 when off, smoothly -18 dB .. -7.5 dB when active
     if (warmth_ <= 0.001) {
       warmth_blend_lin_ = 0.0;
     } else {
-      const double blend_db = -24.0 + 12.0 * warmth_;
-      warmth_blend_lin_ = dbToLinear(blend_db) * std::min(1.0, warmth_ * 5.0);
+      const double blend_db = -18.5 + 11.0 * warmth_;
+      warmth_blend_lin_ = dbToLinear(blend_db) * std::min(1.0, warmth_ * 4.0);
     }
 
     for (size_t ch = 0; ch < ATELIER_MAX_CHANNELS; ++ch) {
-      // Bass: Bell @ 115 Hz (Q=0.85, covers 85-160 Hz, protected by Stage 1 HPF)
-      bass_eq_[ch].configurePeak(sample_rate, 115.0, 0.85, bass_db);
+      // Bass: Musical Bell @ 115 Hz (Q=0.80, rich vocal chest resonance)
+      bass_eq_[ch].configurePeak(sample_rate, 115.0, 0.80, bass_db);
 
-      // Smart dual-mode Mids: negative cuts 310 Hz mud (Q=1.2), positive boosts 1.2 kHz body (Q=0.9)
+      // Smart dual-mode Mids: negative cuts 310 Hz boxiness, positive boosts 1.35 kHz presence body
       if (mids_db < -0.01) {
-        mids_eq_[ch].configurePeak(sample_rate, 310.0, 1.2, mids_db);
+        mids_eq_[ch].configurePeak(sample_rate, 310.0, 1.15, mids_db);
       } else if (mids_db > 0.01) {
-        mids_eq_[ch].configurePeak(sample_rate, 1200.0, 0.9, mids_db);
+        mids_eq_[ch].configurePeak(sample_rate, 1350.0, 0.85, mids_db);
       } else {
         mids_eq_[ch].setBypass();
       }
 
-      // Treble: 65% Bell presence @ 4.0 kHz (Q=1.0) + 100% High-Shelf air @ 11.0 kHz (Q=0.707)
-      treble_presence_[ch].configurePeak(sample_rate, 4000.0, 1.0, treble_db * 0.65);
-      treble_air_[ch].configureHighShelf(sample_rate, 11000.0, treble_db, 0.7071067811865476);
+      // Treble: 70% Bell presence @ 3.8 kHz + 100% High-Shelf silk @ 10.5 kHz
+      treble_presence_[ch].configurePeak(sample_rate, 3800.0, 0.95, treble_db * 0.70);
+      treble_air_[ch].configureHighShelf(sample_rate, 10500.0, treble_db, 0.7071067811865476);
 
-      // Parallel Sub-Harmonic Warmth bus filters (extract 60-140 Hz -> saturate -> shape 70-220 Hz)
+      // Parallel Analog Tube Warmth bus (extract 60-180 Hz -> even-harmonic saturation -> shape 70-260 Hz)
       warmth_in_hp_[ch].configureHighPass(sample_rate, 60.0, 0.7071067811865476);
-      warmth_in_lp_[ch].configureLowPass(sample_rate, 140.0, 0.7071067811865476);
+      warmth_in_lp_[ch].configureLowPass(sample_rate, 180.0, 0.7071067811865476);
       warmth_out_hp_[ch].configureHighPass(sample_rate, 70.0, 0.7071067811865476);
-      warmth_out_lp_[ch].configureLowPass(sample_rate, 220.0, 0.7071067811865476);
+      warmth_out_lp_[ch].configureLowPass(sample_rate, 260.0, 0.7071067811865476);
     }
   }
 
@@ -458,12 +552,11 @@ class Stage4ToneAndWarmth {
 
     if (warmth_blend_lin_ > 0.0) {
       const double sub = warmth_in_lp_[ch].process(warmth_in_hp_[ch].process(y));
-      // Asymmetric soft tanh shaper generates warm even (2nd) + gentle odd (3rd) transformer harmonics
-      constexpr double kBias = 0.18;
-      const double drive = 1.8 + 2.8 * warmth_;
+      // Asymmetric triode shaper generating rich 2nd + smooth 3rd harmonics
+      constexpr double kBias = 0.22;
+      const double drive = 2.2 + 3.2 * warmth_;
       const double shaped = std::tanh(drive * sub + kBias) - std::tanh(kBias);
-      // Even-harmonic quadratic enrichment (filtered cleanly inside 70-220 Hz, DC removed by HPF)
-      const double enriched = shaped + 0.35 * (sub * sub);
+      const double enriched = shaped + 0.45 * (sub * sub);
       const double harm = warmth_out_lp_[ch].process(warmth_out_hp_[ch].process(enriched));
       y += harm * warmth_blend_lin_;
     }
@@ -485,8 +578,9 @@ class Stage4ToneAndWarmth {
 };
 
 // =============================================================================
-// Stage 5: Dynamic De-Esser (6.8 kHz Q=2.2, 5.5-9.5 kHz, 1 ms / 40 ms, <= -8 dB)
-// Keeps 10-12 kHz air untouched by attenuating only the isolated sibilance band.
+// Stage 5: Precision Split-Band Dynamic De-Esser (6.8 kHz, <= -10 dB)
+// Isolates harsh 5.4-8.8 kHz sibilance with dual-stage sidechain clarity while
+// leaving 10.5+ kHz studio air completely untouched.
 // =============================================================================
 class Stage5DynamicDeEsser {
  public:
@@ -496,23 +590,23 @@ class Stage5DynamicDeEsser {
       double style_sensitivity_boost_db) noexcept {
     sample_rate_ = sample_rate;
     amount_ = std::clamp(amount, 0.0, 1.0);
-    // Threshold tightens with amount (from -18 dBFS down to -34 dBFS), plus Lyric +2 dB sensitivity
-    threshold_db_ = -18.0 - 16.0 * amount_ - style_sensitivity_boost_db;
-    max_cut_db_ = -8.0 * amount_;
-    attack_coeff_ = expCoeffFromMs(1.0, sample_rate_);
-    release_coeff_ = expCoeffFromMs(40.0, sample_rate_);
+    // Threshold tightens cleanly from -18 dBFS down to -36 dBFS
+    threshold_db_ = -18.0 - 18.0 * amount_ - style_sensitivity_boost_db;
+    max_cut_db_ = -10.0 * amount_;
+    attack_coeff_ = expCoeffFromMs(0.8, sample_rate_);
+    release_coeff_ = expCoeffFromMs(38.0, sample_rate_);
 
     for (size_t ch = 0; ch < ATELIER_MAX_CHANNELS; ++ch) {
-      // Exact 6.8 kHz (Q=2.2 -> bandwidth ~3.1 kHz, ~5.4-8.5 kHz) sidechain & split-band filters
-      sib_band_[ch].configureBandPass(sample_rate_, 6800.0, 2.2);
-      // Compare against broadband vocal body (200-3500 Hz) so loud vowels never trigger false cuts
-      body_ref_lp_[ch].configureLowPass(sample_rate_, 3500.0, 0.7071067811865476);
+      sib_band_[ch].configureBandPass(sample_rate_, 6800.0, 2.0);
+      sib_det_band_[ch].configureBandPass(sample_rate_, 6800.0, 2.2);
+      body_ref_lp_[ch].configureLowPass(sample_rate_, 3400.0, 0.7071067811865476);
     }
   }
 
   void reset() noexcept {
     for (size_t ch = 0; ch < ATELIER_MAX_CHANNELS; ++ch) {
       sib_band_[ch].reset();
+      sib_det_band_[ch].reset();
       body_ref_lp_[ch].reset();
       sib_env_[ch] = 0.0;
       body_env_[ch] = 0.0;
@@ -526,11 +620,11 @@ class Stage5DynamicDeEsser {
     }
 
     const double sib = sib_band_[ch].process(x);
+    const double det_sib = sib_det_band_[ch].process(sib);
     const double body = body_ref_lp_[ch].process(x);
-    const double abs_sib = std::abs(sib);
+    const double abs_sib = std::abs(det_sib);
     const double abs_body = std::abs(body);
 
-    // 1 ms attack / 40 ms release envelope followers
     const double c_sib = (abs_sib > sib_env_[ch]) ? attack_coeff_ : release_coeff_;
     sib_env_[ch] = c_sib * sib_env_[ch] + (1.0 - c_sib) * abs_sib;
 
@@ -540,19 +634,15 @@ class Stage5DynamicDeEsser {
     const double sib_db = linearToDb(sib_env_[ch]);
     const double body_db = linearToDb(body_env_[ch]);
 
-    // Trigger when sibilance exceeds absolute threshold AND stands out relative to vocal body
     double target_gr_db = 0.0;
-    if (sib_db > threshold_db_ && sib_db > (body_db - 16.0)) {
+    if (sib_db > threshold_db_ && sib_db > (body_db - 18.0)) {
       const double over_db = sib_db - threshold_db_;
-      // Smooth 4:1 ratio above threshold, hard-capped at max_cut_db_ (up to -8 dB)
-      target_gr_db = std::clamp(-0.75 * over_db, max_cut_db_, 0.0);
+      target_gr_db = std::clamp(-0.80 * over_db, max_cut_db_, 0.0);
     }
 
     const double c_gr = (target_gr_db < gr_db_state_[ch]) ? attack_coeff_ : release_coeff_;
     gr_db_state_[ch] = c_gr * gr_db_state_[ch] + (1.0 - c_gr) * target_gr_db;
 
-    // Split-band attenuation: subtract only the excess from the 6.8 kHz band,
-    // leaving 10-12 kHz studio air completely intact!
     const double band_gain = dbToLinear(gr_db_state_[ch]);
     return x - sib * (1.0 - band_gain);
   }
@@ -563,12 +653,13 @@ class Stage5DynamicDeEsser {
 
  private:
   double sample_rate_ = 48000.0;
-  double amount_ = 0.35;
-  double threshold_db_ = -23.6;
-  double max_cut_db_ = -2.8;
-  double attack_coeff_ = 0.979;
-  double release_coeff_ = 0.99948;
+  double amount_ = 0.0;
+  double threshold_db_ = -18.0;
+  double max_cut_db_ = 0.0;
+  double attack_coeff_ = 0.974;
+  double release_coeff_ = 0.99945;
   std::array<Biquad, ATELIER_MAX_CHANNELS> sib_band_{};
+  std::array<Biquad, ATELIER_MAX_CHANNELS> sib_det_band_{};
   std::array<Biquad, ATELIER_MAX_CHANNELS> body_ref_lp_{};
   std::array<double, ATELIER_MAX_CHANNELS> sib_env_{0.0, 0.0};
   std::array<double, ATELIER_MAX_CHANNELS> body_env_{0.0, 0.0};
@@ -577,6 +668,8 @@ class Stage5DynamicDeEsser {
 
 // =============================================================================
 // Stage 6: Optical Leveling Compressor + Boost Maximizer (0..+10) + Soft Clipper
+//   - At Boost == 0.0: 100% transparent unity bypass (zero dynamic squashing!)
+//   - At Boost > 0.0: progressive LA-2A style optical leveling + makeup gain
 // =============================================================================
 class Stage6OpticalMaximizer {
  public:
@@ -586,20 +679,24 @@ class Stage6OpticalMaximizer {
       double style_comp_ratio,
       double style_attack_ms) noexcept {
     sample_rate_ = sample_rate;
-    const double norm = std::clamp(boost_level, 0.0, 10.0) * 0.1;  // 0.0 .. 1.0
+    boost_level_ = std::clamp(boost_level, 0.0, 10.0);
+    const double norm = boost_level_ * 0.1;  // 0.0 .. 1.0
 
-    // Blueprint ranges:
-    //   Threshold: -18 dBFS (Boost=0) .. -28 dBFS (Boost=10)
-    //   Ratio:     max(style_ratio, 2.0) .. 4.5:1
-    //   Soft knee: 6.0 dB | Attack: 12 ms (8 ms for Amped) | Release: 120 ms
-    //   Makeup:    0.0 dB .. +10.0 dB
-    threshold_db_ = -18.0 - 10.0 * norm;
-    const double min_ratio = std::clamp(style_comp_ratio, 1.8, 3.5);
-    ratio_ = min_ratio + (4.5 - min_ratio) * norm;
+    // Clean bypass when boost_level <= 0.01 so raw/imported files keep 100% original dynamics
+    active_ = (boost_level_ > 0.01);
+
+    // Progressive broadcast ranges:
+    //   Threshold: -16 dBFS (low boost) .. -28 dBFS (Boost=10)
+    //   Ratio:     1.3:1 -> style_ratio .. 4.5:1
+    //   Makeup:    0.0 dB .. +11.5 dB
+    threshold_db_ = -16.0 - 12.0 * norm;
+    const double target_style_ratio = std::clamp(style_comp_ratio, 1.8, 3.6);
+    const double low_ratio = 1.0 + (target_style_ratio - 1.0) * std::min(1.0, norm * 3.0);
+    ratio_ = low_ratio + (4.5 - low_ratio) * norm;
     knee_db_ = 6.0;
-    makeup_gain_lin_ = dbToLinear(10.0 * norm);
+    makeup_gain_lin_ = dbToLinear(11.5 * norm);
     attack_coeff_ = expCoeffFromMs(style_attack_ms, sample_rate_);
-    release_coeff_ = expCoeffFromMs(120.0, sample_rate_);
+    release_coeff_ = expCoeffFromMs(115.0, sample_rate_);
     rms_coeff_ = expCoeffFromMs(10.0, sample_rate_);
   }
 
@@ -611,6 +708,11 @@ class Stage6OpticalMaximizer {
 
   /* Stereo-linked processing across [num_frames x num_channels] interleaved buffer. */
   double processInPlace(double* interleaved, int32_t num_frames, int32_t num_channels) noexcept {
+    if (!active_) {
+      block_max_gr_db_ = 0.0;
+      return 0.0;
+    }
+
     const double half_knee = knee_db_ * 0.5;
     const double slope = 1.0 - (1.0 / std::max(1.0, ratio_));
     double max_gr_db = 0.0;
@@ -618,7 +720,6 @@ class Stage6OpticalMaximizer {
     for (int32_t frame = 0; frame < num_frames; ++frame) {
       const int32_t base = frame * num_channels;
 
-      // Stereo-linked detector energy (max abs squared across channels)
       double det_abs = 0.0;
       for (int32_t ch = 0; ch < num_channels; ++ch) {
         det_abs = std::max(det_abs, std::abs(interleaved[base + ch]));
@@ -626,7 +727,6 @@ class Stage6OpticalMaximizer {
       rms_sq_env_ = rms_coeff_ * rms_sq_env_ + (1.0 - rms_coeff_) * (det_abs * det_abs);
       const double level_db = linearToDb(std::sqrt(std::max(rms_sq_env_, kEpsilon * kEpsilon)));
 
-      // Soft-knee optical gain computer (6 dB knee)
       const double diff = level_db - threshold_db_;
       double target_gr_db = 0.0;
       if (diff > -half_knee && diff < half_knee) {
@@ -653,9 +753,8 @@ class Stage6OpticalMaximizer {
   }
 
  private:
-  /* Transparent soft clipper: bit-linear below -2.5 dBFS (~0.75), smooth tanh knee up to -0.3 dBFS (~0.966). */
   static inline double softClipTransparent(double x) noexcept {
-    constexpr double kKneeStart = 0.75;
+    constexpr double kKneeStart = 0.78;
     constexpr double kCeiling = 0.966;
     constexpr double kHeadroom = kCeiling - kKneeStart;
     const double ax = std::abs(x);
@@ -668,10 +767,12 @@ class Stage6OpticalMaximizer {
   }
 
   double sample_rate_ = 48000.0;
-  double threshold_db_ = -23.0;
-  double ratio_ = 3.5;
+  double boost_level_ = 0.0;
+  bool active_ = false;
+  double threshold_db_ = -16.0;
+  double ratio_ = 1.0;
   double knee_db_ = 6.0;
-  double makeup_gain_lin_ = 1.778;
+  double makeup_gain_lin_ = 1.0;
   double attack_coeff_ = 0.9982;
   double release_coeff_ = 0.9998;
   double rms_coeff_ = 0.9979;

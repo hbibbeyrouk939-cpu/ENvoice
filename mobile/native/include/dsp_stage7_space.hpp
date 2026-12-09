@@ -280,7 +280,7 @@ class Stage7StudioReverb {
     wet_r -= tank_d2_[1].readInt(tap_r_[6]);
 
     // Scale multi-tap sum cleanly so wet_mix feels natural across 6-24% studio ranges
-    const double gain = 0.35 * wet_mix_;
+    const double gain = 0.46 * wet_mix_;
     out_l = wet_l * gain;
     out_r = wet_r * gain;
   }

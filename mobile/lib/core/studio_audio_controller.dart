@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../ffi/dsp_bindings.dart';
 import 'audio_session_guard.dart';
 import 'studio_media_picker.dart';
+import 'studio_storage_bridge.dart';
 import 'video_remux_bridge.dart';
 
 /// Unified Studio Audio & Video Controller for Atelier Voice.
@@ -22,24 +23,47 @@ final class StudioAudioController extends ChangeNotifier {
     AudioSessionGuard audioGuard = const AudioSessionGuard(),
     VideoRemuxBridge videoBridge = const VideoRemuxBridge(),
     StudioMediaPicker mediaPicker = const NativeStudioMediaPicker(),
+    StudioStorageBridge storageBridge = const StudioStorageBridge(),
   })  : _audioGuard = audioGuard,
         _videoBridge = videoBridge,
         _mediaPicker = mediaPicker,
-        _liveBridge = AtelierLiveAudioBridge();
+        _storageBridge = storageBridge,
+        _liveBridge = AtelierLiveAudioBridge() {
+    unawaited(refreshExportDestination());
+  }
 
   final AudioSessionGuard _audioGuard;
   final VideoRemuxBridge _videoBridge;
   final StudioMediaPicker _mediaPicker;
+  final StudioStorageBridge _storageBridge;
   final AtelierLiveAudioBridge _liveBridge;
 
   Timer? _pollTimer;
   bool _disposed = false;
 
   AtelierDspParameters _params = const AtelierDspParameters();
-  AtelierRecordStatusSnapshot _recordStatus =
-      const AtelierRecordStatusSnapshot.idle();
-  AtelierPlaybackStatusSnapshot _playbackStatus =
-      const AtelierPlaybackStatusSnapshot.idle();
+
+  /// High-frequency (30 Hz) live telemetry notifiers isolated from ChangeNotifier
+  /// so scrolling, tabs, and editing faders never rebuild or jitter during playback.
+  final ValueNotifier<AtelierRecordStatusSnapshot> liveRecordNotifier =
+      ValueNotifier<AtelierRecordStatusSnapshot>(
+    const AtelierRecordStatusSnapshot.idle(),
+  );
+  final ValueNotifier<AtelierPlaybackStatusSnapshot> livePlaybackNotifier =
+      ValueNotifier<AtelierPlaybackStatusSnapshot>(
+    const AtelierPlaybackStatusSnapshot.idle(),
+  );
+
+  AtelierRecordStatusSnapshot get _recordStatus => liveRecordNotifier.value;
+  set _recordStatus(AtelierRecordStatusSnapshot value) {
+    liveRecordNotifier.value = value;
+  }
+
+  AtelierPlaybackStatusSnapshot get _playbackStatus =>
+      livePlaybackNotifier.value;
+  set _playbackStatus(AtelierPlaybackStatusSnapshot value) {
+    livePlaybackNotifier.value = value;
+  }
 
   String? _activeWavPath;
   String? _activeLabel;
@@ -58,6 +82,10 @@ final class StudioAudioController extends ChangeNotifier {
   String? _lastError;
   AtelierExportReport? _lastWavExport;
   VideoRemuxReport? _lastVideoExport;
+  ExportDestinationInfo _exportDestination =
+      const ExportDestinationInfo.defaultDownloads();
+  SavedPublicFileReport? _lastPublicWavSave;
+  SavedPublicFileReport? _lastPublicVideoSave;
 
   AtelierDspParameters get params => _params;
   AtelierRecordStatusSnapshot get recordStatus => _recordStatus;
@@ -73,6 +101,9 @@ final class StudioAudioController extends ChangeNotifier {
   String? get lastError => _lastError;
   AtelierExportReport? get lastWavExport => _lastWavExport;
   VideoRemuxReport? get lastVideoExport => _lastVideoExport;
+  ExportDestinationInfo get exportDestination => _exportDestination;
+  SavedPublicFileReport? get lastPublicWavSave => _lastPublicWavSave;
+  SavedPublicFileReport? get lastPublicVideoSave => _lastPublicVideoSave;
 
   bool get isRecording => _recordStatus.isRecording;
   bool get isLoaded => _playbackStatus.isLoaded && _activeWavPath != null;
@@ -173,6 +204,8 @@ final class StudioAudioController extends ChangeNotifier {
       _sourceMediaInfo = null;
       _lastWavExport = null;
       _lastVideoExport = null;
+      _lastPublicWavSave = null;
+      _lastPublicVideoSave = null;
       _waveformPeaks = Float32List(0);
       _recordStatus = _liveBridge.getRecordStatus();
       _startPolling();
@@ -302,6 +335,8 @@ final class StudioAudioController extends ChangeNotifier {
       _sourceMediaInfo = probedInfo;
       _lastWavExport = null;
       _lastVideoExport = null;
+      _lastPublicWavSave = null;
+      _lastPublicVideoSave = null;
 
       await _loadWavIntoStudioInternal(
         wavPath: targetWavPath,
@@ -371,6 +406,8 @@ final class StudioAudioController extends ChangeNotifier {
     _isViewingAiMaster = true;
     _lastWavExport = null;
     _lastVideoExport = null;
+    _lastPublicWavSave = null;
+    _lastPublicVideoSave = null;
 
     _setBusy(true, 'Loading 48 kHz AI Broadcast Master...');
     try {
@@ -482,7 +519,6 @@ final class StudioAudioController extends ChangeNotifier {
     final int targetFrame = (clamped * _playbackStatus.totalFrames).round();
     _liveBridge.seekFrames(targetFrame);
     _playbackStatus = _liveBridge.getPlaybackStatus();
-    _safeNotify();
   }
 
   void setLooping(bool looping) {
@@ -529,6 +565,17 @@ final class StudioAudioController extends ChangeNotifier {
         extraTailMs: extraTailMs ?? (_params.hasSpatialTail ? 1500 : 0),
       );
       _lastWavExport = report;
+      _lastPublicWavSave = null;
+      _setBusy(true, 'Saving master to ${_exportDestination.displayName}...');
+      try {
+        _lastPublicWavSave = await _storageBridge.saveFileToDevice(
+          sourcePath: report.outputPath,
+          fileName: p.basename(report.outputPath),
+          mimeType: 'audio/wav',
+        );
+      } on Object catch (saveExc) {
+        _lastError = 'Saved to Vault, but public folder copy failed: $saveExc';
+      }
       _libraryRevision++;
       _setBusy(false);
       return report;
@@ -542,7 +589,7 @@ final class StudioAudioController extends ChangeNotifier {
   }
 
   Future<VideoRemuxReport?> exportLosslessMp4({
-    int audioBitrateKbps = 256,
+    int audioBitrateKbps = 320,
   }) async {
     final String? srcVideo = _sourceVideoPath;
     final String? inWav = _activeWavPath;
@@ -590,6 +637,17 @@ final class StudioAudioController extends ChangeNotifier {
       }
 
       _lastVideoExport = report;
+      _lastPublicVideoSave = null;
+      _setBusy(true, 'Saving lossless MP4 to ${_exportDestination.displayName}...');
+      try {
+        _lastPublicVideoSave = await _storageBridge.saveFileToDevice(
+          sourcePath: report.outputMp4Path,
+          fileName: p.basename(report.outputMp4Path),
+          mimeType: 'video/mp4',
+        );
+      } on Object catch (saveExc) {
+        _lastError = 'Saved to Vault, but public folder copy failed: $saveExc';
+      }
       _libraryRevision++;
       _setBusy(false);
       return report;
@@ -597,6 +655,83 @@ final class StudioAudioController extends ChangeNotifier {
       _lastError = 'Video export failed: $exc';
       _setBusy(false);
       return null;
+    }
+  }
+
+
+  // ===========================================================================
+  // Public Device Storage (Custom SAF Folder / MediaStore) & Native Sharing
+  // ===========================================================================
+
+  Future<void> refreshExportDestination() async {
+    final ExportDestinationInfo dest =
+        await _storageBridge.getExportDestination();
+    _exportDestination = dest;
+    _safeNotify();
+  }
+
+  Future<ExportDestinationInfo?> pickCustomExportFolder() async {
+    _lastError = null;
+    try {
+      final ExportDestinationInfo? picked =
+          await _storageBridge.pickExportFolder();
+      if (picked != null) {
+        _exportDestination = picked;
+        _safeNotify();
+      }
+      return picked;
+    } on Object catch (exc) {
+      _lastError = 'Folder selection failed: $exc';
+      _safeNotify();
+      return null;
+    }
+  }
+
+  Future<void> resetExportFolderToDefault() async {
+    _lastError = null;
+    try {
+      _exportDestination = await _storageBridge.clearCustomExportFolder();
+      _safeNotify();
+    } on Object catch (exc) {
+      _lastError = 'Could not reset export folder: $exc';
+      _safeNotify();
+    }
+  }
+
+  Future<SavedPublicFileReport?> saveFileToDevice({
+    required String localPath,
+    String? fileName,
+  }) async {
+    _lastError = null;
+    try {
+      final SavedPublicFileReport report =
+          await _storageBridge.saveFileToDevice(
+        sourcePath: localPath,
+        fileName: fileName ?? p.basename(localPath),
+      );
+      await refreshExportDestination();
+      return report;
+    } on Object catch (exc) {
+      _lastError = 'Save to device failed: $exc';
+      _safeNotify();
+      return null;
+    }
+  }
+
+  Future<bool> shareFile({
+    required String localPath,
+    String? chooserTitle,
+  }) async {
+    _lastError = null;
+    try {
+      return await _storageBridge.shareFile(
+        sourcePath: localPath,
+        chooserTitle: chooserTitle ?? 'Share ENvoice Master',
+      );
+    } on Object catch (exc) {
+      _lastError = 'Share failed: $exc';
+      _safeNotify();
+      return false;
     }
   }
 
@@ -660,8 +795,14 @@ final class StudioAudioController extends ChangeNotifier {
         return;
       }
       if (isRecording) {
-        _recordStatus = _liveBridge.getRecordStatus();
-        _safeNotify();
+        final AtelierRecordStatusSnapshot nextRec =
+            _liveBridge.getRecordStatus();
+        final bool stoppedRec = _recordStatus.isRecording && !nextRec.isRecording;
+        _recordStatus = nextRec;
+        if (stoppedRec) {
+          _stopPolling();
+          _safeNotify();
+        }
       } else if (_playbackStatus.isLoaded) {
         final AtelierPlaybackStatusSnapshot next =
             _liveBridge.getPlaybackStatus();
@@ -670,8 +811,8 @@ final class StudioAudioController extends ChangeNotifier {
         if (stoppedNaturally) {
           _stopPolling();
           unawaited(_audioGuard.setSessionActive(false));
+          _safeNotify();
         }
-        _safeNotify();
       }
     });
   }
@@ -685,6 +826,8 @@ final class StudioAudioController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _stopPolling();
+    liveRecordNotifier.dispose();
+    livePlaybackNotifier.dispose();
     _liveBridge.dispose();
     super.dispose();
   }

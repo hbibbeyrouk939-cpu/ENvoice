@@ -5,13 +5,14 @@ import 'package:flutter/services.dart';
 
 import '../theme/atelier_theme.dart';
 
-/// Tactile Velvet & Liquid Gold studio fader designed for one-handed editing.
+/// Precision tactile audio fader for VELVET EDITORIAL & VELVET NOIR.
 ///
 /// Features:
-///   - Supports both unipolar (`0..max`) and bipolar (`-6..+6 dB`) fill modes
-///     with a crisp center zero tick and subtle haptic detent on crossing 0.
+///   - Supports both unipolar (`0..max`) and bipolar (`-6..+6 dB`) tracks with
+///     a crisp calibrated zero-center tick and magnetic detent on crossing 0.
 ///   - Double-tap anywhere on the fader row to reset immediately to [defaultValue].
-///   - Tabular-figure live readout badge that highlights when modified.
+///   - Tabular-figure live readout badge in burgundy/gold highlight when modified.
+///   - Zero neon blur glows or glossy gradients; comfortable 34dp touch target.
 class StudioGoldSlider extends StatefulWidget {
   const StudioGoldSlider({
     required this.label,
@@ -49,7 +50,6 @@ class _StudioGoldSliderState extends State<StudioGoldSlider> {
 
   void _handleValueChanged(double next) {
     final double clamped = next.clamp(widget.min, widget.max);
-    // Subtle center-detent tick when bipolar slider crosses 0.0 dB
     if (widget.bipolar && _lastValue != null) {
       final bool crossedZero =
           (_lastValue! < 0 && clamped >= 0) || (_lastValue! > 0 && clamped <= 0);
@@ -98,7 +98,7 @@ class _StudioGoldSliderState extends State<StudioGoldSlider> {
                         Text(
                           widget.label,
                           style: TextStyle(
-                            fontSize: 12.5,
+                            fontSize: 13,
                             fontWeight: FontWeight.w700,
                             color: p.textPrimary,
                           ),
@@ -111,7 +111,7 @@ class _StudioGoldSliderState extends State<StudioGoldSlider> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 10.5,
+                                fontSize: 11,
                                 fontWeight: FontWeight.w500,
                                 color: p.textMuted,
                               ),
@@ -128,14 +128,12 @@ class _StudioGoldSliderState extends State<StudioGoldSlider> {
                       vertical: 3,
                     ),
                     decoration: BoxDecoration(
-                      color: _isModified
-                          ? p.crimsonAccent.withValues(
-                              alpha: p.isDark ? 0.72 : 0.14,
-                            )
-                          : p.surfaceElevated,
-                      borderRadius: BorderRadius.circular(8),
+                      color: _isModified ? p.burgundySoft : p.surfaceElevated,
+                      borderRadius: BorderRadius.circular(AtelierRadius.chip),
                       border: Border.all(
-                        color: _isModified ? p.goldMid : p.goldHairline,
+                        color: _isModified
+                            ? (p.isDark ? p.goldMid : p.crimsonAccent)
+                            : p.borderSubtle,
                       ),
                     ),
                     child: Text(
@@ -151,7 +149,7 @@ class _StudioGoldSliderState extends State<StudioGoldSlider> {
               ),
               const SizedBox(height: 6),
               SizedBox(
-                height: 30,
+                height: 34,
                 child: LayoutBuilder(
                   builder: (BuildContext _, BoxConstraints constraints) {
                     final double width = constraints.maxWidth;
@@ -176,11 +174,12 @@ class _StudioGoldSliderState extends State<StudioGoldSlider> {
                             }
                           : null,
                       child: CustomPaint(
-                        painter: _GoldFaderTrackPainter(
+                        painter: _EditorialFaderTrackPainter(
                           palette: p,
                           normalized: normalized,
                           bipolar: widget.bipolar,
                           zeroNorm: zeroNorm,
+                          modified: _isModified,
                         ),
                         child: const SizedBox.expand(),
                       ),
@@ -203,7 +202,6 @@ class _StudioGoldSliderState extends State<StudioGoldSlider> {
     final double usable = (width - pad * 2).clamp(1.0, width);
     final double t = ((dx - pad) / usable).clamp(0.0, 1.0);
     final double raw = widget.min + t * (widget.max - widget.min);
-    // Gentle magnetic snap within 2% around 0 dB on bipolar EQ faders
     if (widget.bipolar && raw.abs() < (widget.max - widget.min) * 0.015) {
       _handleValueChanged(0.0);
       return;
@@ -212,44 +210,43 @@ class _StudioGoldSliderState extends State<StudioGoldSlider> {
   }
 }
 
-class _GoldFaderTrackPainter extends CustomPainter {
-  const _GoldFaderTrackPainter({
+class _EditorialFaderTrackPainter extends CustomPainter {
+  const _EditorialFaderTrackPainter({
     required this.palette,
     required this.normalized,
     required this.bipolar,
     required this.zeroNorm,
+    required this.modified,
   });
 
   final AtelierPalette palette;
   final double normalized;
   final bool bipolar;
   final double zeroNorm;
+  final bool modified;
 
   @override
   void paint(Canvas canvas, Size size) {
     const double pad = 10.0;
-    const double trackHeight = 6.0;
+    const double trackHeight = 4.5;
     final double midY = size.height * 0.5;
     final double left = pad;
     final double right = size.width - pad;
     final double usable = (right - left).clamp(1.0, size.width);
 
-    // 1. Recessed velvet track rail
+    // 1. Matte recessed console rail
     final RRect baseRail = RRect.fromRectAndRadius(
       Rect.fromLTWH(left, midY - trackHeight * 0.5, usable, trackHeight),
-      const Radius.circular(999),
+      const Radius.circular(3),
     );
-    final Paint basePaint = Paint()
-      ..color = palette.isDark
-          ? palette.surfacePressed
-          : palette.goldHairline;
+    final Paint basePaint = Paint()..color = palette.surfacePressed;
     canvas.drawRRect(baseRail, basePaint);
 
-    // 2. Center zero tick for bipolar EQ sliders
+    // 2. Calibrated center zero tick on bipolar EQ faders
     if (bipolar) {
       final double zeroX = left + usable * zeroNorm;
       final Paint tickPaint = Paint()
-        ..color = palette.goldHairlineStrong
+        ..color = palette.borderStrong
         ..strokeWidth = 1.4
         ..strokeCap = StrokeCap.round;
       canvas.drawLine(
@@ -259,7 +256,7 @@ class _GoldFaderTrackPainter extends CustomPainter {
       );
     }
 
-    // 3. Liquid Gold active fill bar
+    // 3. Restrained muted champagne gold active bar (flat, zero neon gradient)
     final double thumbX = left + usable * normalized;
     final double fillStart = bipolar ? (left + usable * zeroNorm) : left;
     final double fillLeft = fillStart < thumbX ? fillStart : thumbX;
@@ -269,40 +266,50 @@ class _GoldFaderTrackPainter extends CustomPainter {
     if (fillWidth > 0.5) {
       final RRect activeRail = RRect.fromRectAndRadius(
         Rect.fromLTWH(fillLeft, midY - trackHeight * 0.5, fillWidth, trackHeight),
-        const Radius.circular(999),
+        const Radius.circular(3),
       );
       final Paint activePaint = Paint()
-        ..shader = LinearGradient(
-          colors: <Color>[palette.goldDeep, palette.goldMid, palette.goldBright],
-        ).createShader(Rect.fromLTWH(left, midY - 3, usable, 6));
+        ..color = palette.isDark ? palette.goldMid : palette.crimsonAccent;
       canvas.drawRRect(activeRail, activePaint);
     }
 
-    // 4. Tactile Liquid Gold thumb orb with subtle halo
-    if (palette.isDark) {
-      final Paint glowPaint = Paint()
-        ..color = palette.goldMid.withValues(alpha: 0.30)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6);
-      canvas.drawCircle(Offset(thumbX, midY), 9.5, glowPaint);
-    }
-
-    final Rect thumbRect = Rect.fromCircle(
+    // 4. Precision tactile studio knob/cap (solid matte oxblood + champagne pin)
+    final Rect capRect = Rect.fromCenter(
       center: Offset(thumbX, midY),
-      radius: 8.5,
+      width: 14,
+      height: 18,
     );
-    final Paint rimPaint = Paint()
-      ..shader = palette.liquidGoldGradient.createShader(thumbRect);
-    canvas.drawCircle(Offset(thumbX, midY), 8.5, rimPaint);
+    final RRect capRRect = RRect.fromRectAndRadius(
+      capRect,
+      const Radius.circular(4),
+    );
+    final Paint capFill = Paint()
+      ..color = modified ? palette.crimsonAccent : palette.surface;
+    final Paint capBorder = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4
+      ..color = modified ? palette.goldMid : palette.borderStrong;
 
-    final Paint corePaint = Paint()
-      ..color = palette.isDark ? palette.stageHaloMid : const Color(0xFFFFFFFF);
-    canvas.drawCircle(Offset(thumbX, midY), 4.0, corePaint);
+    canvas.drawRRect(capRRect, capFill);
+    canvas.drawRRect(capRRect, capBorder);
+
+    // Calibrated center hairline indicator on the fader cap
+    final Paint pinPaint = Paint()
+      ..color = modified ? palette.onBurgundy : palette.textSecondary
+      ..strokeWidth = 1.4
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(
+      Offset(thumbX, midY - 4.5),
+      Offset(thumbX, midY + 4.5),
+      pinPaint,
+    );
   }
 
   @override
-  bool shouldRepaint(covariant _GoldFaderTrackPainter oldDelegate) {
+  bool shouldRepaint(covariant _EditorialFaderTrackPainter oldDelegate) {
     return oldDelegate.palette != palette ||
         oldDelegate.bipolar != bipolar ||
+        oldDelegate.modified != modified ||
         (oldDelegate.normalized - normalized).abs() > 0.001;
   }
 }

@@ -23,9 +23,13 @@ import java.nio.ByteOrder
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
@@ -53,7 +57,7 @@ class VideoRemuxManager(context: Context) {
 
     companion object {
         const val TARGET_SAMPLE_RATE = 48000
-        const val DEFAULT_AAC_BITRATE_BPS = 256_000
+        const val DEFAULT_AAC_BITRATE_BPS = 320_000
         private const val CODEC_TIMEOUT_US = 10_000L
         private const val DEFAULT_VIDEO_BUF_BYTES = 2 * 1024 * 1024 // 2 MiB for 4K keyframes
     }
@@ -263,7 +267,26 @@ class VideoRemuxManager(context: Context) {
             extractor.selectTrack(audioTrackIndex)
 
             decoder = MediaCodec.createDecoderByType(audioMime)
-            decoder.configure(trackFormat, null, null, 0)
+            var configuredFloat = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                try {
+                    trackFormat.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT)
+                    decoder.configure(trackFormat, null, null, 0)
+                    configuredFloat = true
+                } catch (_: Exception) {
+                    // OEM decoder rejected float PCM hint; reset cleanly and fall back to default PCM
+                    try {
+                        decoder.release()
+                    } catch (_: Exception) {
+                    }
+                    decoder = MediaCodec.createDecoderByType(audioMime)
+                    val cleanFormat = extractor.getTrackFormat(audioTrackIndex)
+                    decoder.configure(cleanFormat, null, null, 0)
+                }
+            }
+            if (!configuredFloat && Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                decoder.configure(trackFormat, null, null, 0)
+            }
             decoder.start()
 
             var srcSampleRate = trackFormat.getIntOrDefault(MediaFormat.KEY_SAMPLE_RATE, TARGET_SAMPLE_RATE)
@@ -271,7 +294,7 @@ class VideoRemuxManager(context: Context) {
             var outChannels = if (srcChannels >= 2) 2 else 1
             var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
 
-            var resampler: StreamingCubicResampler? = null
+            var resampler: StreamingSincResampler? = null
             var inputDone = false
             var outputDone = false
             val bufferInfo = MediaCodec.BufferInfo()
@@ -286,7 +309,7 @@ class VideoRemuxManager(context: Context) {
                         numChannels = outChannels,
                     )
                     resampler = if (srcSampleRate != TARGET_SAMPLE_RATE) {
-                        StreamingCubicResampler(
+                        StreamingSincResampler(
                             srcRate = srcSampleRate,
                             dstRate = TARGET_SAMPLE_RATE,
                             channels = outChannels,
@@ -454,7 +477,7 @@ class VideoRemuxManager(context: Context) {
             }
             val encChannels = if (wavInfo.numChannels >= 2) 2 else 1
             val wavResampler = if (wavInfo.sampleRate != TARGET_SAMPLE_RATE) {
-                StreamingCubicResampler(
+                StreamingSincResampler(
                     srcRate = wavInfo.sampleRate,
                     dstRate = TARGET_SAMPLE_RATE,
                     channels = encChannels,
@@ -775,7 +798,15 @@ class VideoRemuxManager(context: Context) {
     ): FloatArray {
         val dup = buf.slice().order(ByteOrder.LITTLE_ENDIAN)
         val isFloat = (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT)
-        val bytesPerSample = if (isFloat) 4 else 2
+        val isPcm24 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            pcmEncoding == AudioFormat.ENCODING_PCM_24BIT_PACKED
+        val isPcm32 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            pcmEncoding == AudioFormat.ENCODING_PCM_32BIT
+        val bytesPerSample = when {
+            isFloat || isPcm32 -> 4
+            isPcm24 -> 3
+            else -> 2
+        }
         val totalSrcSamples = dup.remaining() / bytesPerSample
         val totalFrames = totalSrcSamples / srcChannels
         if (totalFrames <= 0) {
@@ -787,11 +818,27 @@ class VideoRemuxManager(context: Context) {
 
         for (f in 0 until totalFrames) {
             for (c in 0 until srcChannels) {
-                frameVals[c] = if (isFloat) {
-                    val v = dup.float
-                    if (v.isFinite()) v else 0.0f
-                } else {
-                    dup.short.toFloat() / 32768.0f
+                frameVals[c] = when {
+                    isFloat -> {
+                        val v = dup.float
+                        if (v.isFinite()) v else 0.0f
+                    }
+                    isPcm32 -> {
+                        (dup.int.toDouble() / 2147483648.0).toFloat()
+                    }
+                    isPcm24 -> {
+                        val b0 = dup.get().toInt() and 0xFF
+                        val b1 = dup.get().toInt() and 0xFF
+                        val b2 = dup.get().toInt() and 0xFF
+                        var v = b0 or (b1 shl 8) or (b2 shl 16)
+                        if ((v and 0x00800000) != 0) {
+                            v = v or -0x1000000
+                        }
+                        (v.toDouble() / 8388608.0).toFloat()
+                    }
+                    else -> {
+                        dup.short.toFloat() / 32768.0f
+                    }
                 }
             }
 
@@ -911,18 +958,43 @@ class VideoRemuxManager(context: Context) {
 }
 
 /**
- * Streaming 4-point Catmull-Rom Cubic Hermite Resampler for arbitrary sample-rate
- * conversion (e.g. 44.1 kHz / 32 kHz -> 48 kHz) with continuous phase across chunks.
+ * Studio-Grade 32-Tap Kaiser-Windowed Sinc Resampler (beta = 7.0, >72 dB stopband
+ * attenuation, automatic anti-aliasing cutoff when downsampling, continuous
+ * double-precision phase across streaming chunks).
+ *
+ * Eliminates high-frequency rolloff and aliasing artifacts during 44.1 kHz /
+ * 32 kHz / 96 kHz <-> 48 kHz conversion for audio and MP4 video tracks.
  */
-private class StreamingCubicResampler(
+private class StreamingSincResampler(
     srcRate: Int,
     dstRate: Int,
     private val channels: Int,
 ) {
+    private companion object {
+        const val HALF_TAPS = 16 // 32 taps total (-15..+16)
+        const val HISTORY_FRAMES = HALF_TAPS * 2
+        const val KAISER_BETA = 7.0
+
+        fun besselI0(x: Double): Double {
+            var sum = 1.0
+            var term = 1.0
+            val halfX = 0.5 * x
+            for (k in 1..20) {
+                term *= (halfX / k.toDouble())
+                sum += term * term
+            }
+            return sum
+        }
+    }
+
     private val step: Double = srcRate.toDouble() / dstRate.toDouble()
+    // Automatic Nyquist low-pass scaling prevents aliasing whenever downsampling (srcRate > dstRate)
+    private val cutoffScale: Double = min(1.0, dstRate.toDouble() / srcRate.toDouble()) * 0.96
+    private val invI0Beta: Double = 1.0 / besselI0(KAISER_BETA)
     private var phase: Double = 0.0
-    private val history = FloatArray(4 * channels)
+    private val history = FloatArray(HISTORY_FRAMES * channels)
     private var historyInitialized = false
+    private val weights = DoubleArray(HALF_TAPS * 2)
 
     fun process(inputInterleaved: FloatArray): FloatArray {
         val inFrames = inputInterleaved.size / channels
@@ -931,7 +1003,7 @@ private class StreamingCubicResampler(
         }
 
         if (!historyInitialized) {
-            for (h in 0 until 4) {
+            for (h in 0 until HISTORY_FRAMES) {
                 for (c in 0 until channels) {
                     history[h * channels + c] = inputInterleaved[c]
                 }
@@ -939,56 +1011,74 @@ private class StreamingCubicResampler(
             historyInitialized = true
         }
 
-        // Concatenate 4-frame history prefix + current chunk
-        val combinedFrames = 4 + inFrames
+        val combinedFrames = HISTORY_FRAMES + inFrames
         val combined = FloatArray(combinedFrames * channels)
         System.arraycopy(history, 0, combined, 0, history.size)
         System.arraycopy(inputInterleaved, 0, combined, history.size, inputInterleaved.size)
 
-        val estOutFrames = ((inFrames.toDouble() / step) + 8.0).toInt().coerceAtLeast(8)
-        val out = FloatArray(estOutFrames * channels)
+        val estOutFrames = ((inFrames.toDouble() / step) + 16.0).toInt().coerceAtLeast(16)
+        var out = FloatArray(estOutFrames * channels)
         var outCount = 0
 
-        // Valid interpolation window: index `i` in [1 .. combinedFrames - 3] so i-1, i, i+1, i+2 exist
-        val limit = (combinedFrames - 2).toDouble()
-        var pos = 1.0 + phase
+        // Valid window so center index `i` has taps [i - (HALF_TAPS - 1) .. i + HALF_TAPS]
+        val startOffset = HALF_TAPS.toDouble()
+        val limit = (combinedFrames - HALF_TAPS).toDouble()
+        var pos = startOffset + phase
 
         while (pos < limit) {
-            val i = pos.toInt()
-            val t = (pos - i.toDouble()).toFloat()
-            val t2 = t * t
-            val t3 = t2 * t
+            val center = pos.toInt()
+            val frac = pos - center.toDouble()
 
-            if (outCount >= out.size / channels) {
-                break
+            if ((outCount + 1) * channels > out.size) {
+                out = out.copyOf(out.size * 2)
             }
+
+            // Compute normalized 32-tap Kaiser-windowed sinc kernel for current fractional phase
+            var wSum = 0.0
+            for (t in 0 until (HALF_TAPS * 2)) {
+                val k = t - (HALF_TAPS - 1) // -15 .. +16
+                val dx = frac - k.toDouble()
+                val sx = dx * cutoffScale
+                val sinc = if (abs(sx) < 1e-12) {
+                    cutoffScale
+                } else {
+                    cutoffScale * (sin(PI * sx) / (PI * sx))
+                }
+                val r = dx / HALF_TAPS.toDouble()
+                val win = if (abs(r) >= 1.0) {
+                    0.0
+                } else {
+                    besselI0(KAISER_BETA * sqrt(max(0.0, 1.0 - r * r))) * invI0Beta
+                }
+                val w = sinc * win
+                weights[t] = w
+                wSum += w
+            }
+            val invSum = if (abs(wSum) > 1e-12) (1.0 / wSum) else 1.0
+
+            val dstBase = outCount * channels
             for (c in 0 until channels) {
-                val y0 = combined[(i - 1) * channels + c]
-                val y1 = combined[i * channels + c]
-                val y2 = combined[(i + 1) * channels + c]
-                val y3 = combined[(i + 2) * channels + c]
-
-                val a0 = -0.5f * y0 + 1.5f * y1 - 1.5f * y2 + 0.5f * y3
-                val a1 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3
-                val a2 = -0.5f * y0 + 0.5f * y2
-                val a3 = y1
-
-                out[outCount * channels + c] = ((a0 * t3) + (a1 * t2) + (a2 * t) + a3)
+                var acc = 0.0
+                for (t in 0 until (HALF_TAPS * 2)) {
+                    val sampleIdx = center + (t - (HALF_TAPS - 1))
+                    acc += weights[t] * combined[sampleIdx * channels + c].toDouble()
+                }
+                out[dstBase + c] = (acc * invSum).toFloat()
             }
+
             outCount++
             pos += step
         }
 
-        // Preserve fractional phase relative to the next chunk's start (combinedFrames - 3)
-        phase = pos - (combinedFrames - 3).toDouble()
+        // Preserve continuous fractional phase into next chunk
+        phase = pos - (combinedFrames - HALF_TAPS).toDouble()
 
-        // Copy last 4 frames into history for next call
         System.arraycopy(
             combined,
-            (combinedFrames - 4) * channels,
+            (combinedFrames - HISTORY_FRAMES) * channels,
             history,
             0,
-            4 * channels,
+            HISTORY_FRAMES * channels,
         )
 
         return out.copyOf(outCount * channels)

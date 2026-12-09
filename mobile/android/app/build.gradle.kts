@@ -18,7 +18,7 @@ val isSplitPerAbi = project.findProperty("split-per-abi")?.toString()?.toBoolean
 
 android {
     namespace = "com.ateliervoice.studio"
-    compileSdk = 36
+    compileSdk = 37
     buildToolsVersion = "36.1.0"
     ndkVersion = "29.0.14206865"
 
@@ -36,12 +36,12 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
 
-        // Lock native ABI strictly to arm64-v8a (~11.1 MB APK, full 16 KB ELF compliance).
+        // Support both 32-bit ARMv7 (e.g. 32-bit Android OS devices) and 64-bit ARM64 (16 KB ELF compliant).
         // Guarded against --split-per-abi because AGP forbids setting both ndk.abiFilters
         // and splits.abi simultaneously (Flutter passes -Psplit-per-abi=true in CI).
         if (!isSplitPerAbi) {
             ndk {
-                abiFilters += listOf("arm64-v8a")
+                abiFilters += listOf("armeabi-v7a", "arm64-v8a")
             }
         }
     }

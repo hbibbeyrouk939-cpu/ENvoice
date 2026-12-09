@@ -10,11 +10,12 @@ import '../core/colab_health_client.dart';
 import '../core/studio_audio_controller.dart';
 import '../core/studio_media_picker.dart';
 import '../theme/atelier_theme.dart';
+import '../theme/editorial_assets.dart';
+import 'editorial_components.dart';
 import 'gold_chrome.dart';
 import 'studio_gold_slider.dart';
 
-/// Opens the Velvet Crimson & Liquid Gold Colab T4 AI Broadcast Restoration
-/// bottom sheet for the currently loaded take.
+/// Opens Screen 8 — Colab T4 6-Stage AI Broadcast Restoration sheet.
 Future<void> showAiRestorationSheet(
   BuildContext context, {
   required StudioAudioController controller,
@@ -57,7 +58,7 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
     ('stage1_declick', '1. Surgical De-Click', 'Paul-L + Silero VAD + De-Plosive'),
     ('stage2_se', '2. Spectral Cleaning', 'MossFormer2_SE_48K'),
     ('stage3_apollo', '3. Codec Rescue', 'Conditional Apollo Restoration'),
-    ('stage4_resemble', '4. Studio Mic Warmth', 'Resemble Enhance (nfe=128) + 15% Guard'),
+    ('stage4_resemble', '4. Studio Mic Warmth', 'Resemble Enhance (nfe=128)'),
     ('stage5_sr', '5. 48 kHz Air Restore', 'MossFormer2_SR_48K'),
     ('stage6_mastering', '6. Broadcast Mastering', 'VAD Reference Match & -16 LUFS'),
   ];
@@ -227,7 +228,6 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
     });
 
     try {
-      // 1. Streaming multipart upload -> POST /jobs (202 Accepted)
       final ColabJobSubmission sub = await _aiClient.submitJob(
         rawBaseUrl: url,
         studioPin: pin,
@@ -252,7 +252,6 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
         _phase = _AiRunPhase.polling;
       });
 
-      // 2. Resilient 5-second polling loop across all 6 isolated GPU stages
       final int pollSeconds = sub.pollIntervalSec.clamp(3, 15);
       int consecutiveNetErrors = 0;
 
@@ -286,7 +285,6 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
           if (_cancelledByUser || exc.type == DioExceptionType.cancel) {
             rethrow;
           }
-          // Tolerate up to 3 transient tunnel hiccups before aborting
           consecutiveNetErrors++;
           if (consecutiveNetErrors >= 3) {
             rethrow;
@@ -300,7 +298,6 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
         return;
       }
 
-      // 3. Atomic download of 48 kHz AI Broadcast Master WAV
       setState(() {
         _phase = _AiRunPhase.downloading;
         _transferProgress = 0.0;
@@ -326,7 +323,6 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
         return;
       }
 
-      // 4. Load AI master straight into Acoustic Stage with Original<->AI A/B
       await widget.controller.loadAiMasteredTake(masteredWavPath: destWav);
       await HapticFeedback.heavyImpact();
 
@@ -382,16 +378,18 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final AtelierPalette p = context.atelier;
+    final AtelierPalette pal = context.atelier;
     final double bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     return Container(
       margin: EdgeInsets.only(bottom: bottomInset),
       decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+        color: pal.scaffoldBg,
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(AtelierRadius.sheet),
+        ),
         border: Border(
-          top: BorderSide(color: p.goldHairlineStrong, width: 1.2),
+          top: BorderSide(color: pal.borderStrong, width: 1.0),
         ),
       ),
       child: ConstrainedBox(
@@ -399,39 +397,39 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
           maxHeight: MediaQuery.of(context).size.height * 0.88,
         ),
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               Center(
                 child: Container(
-                  width: 42,
+                  width: 36,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: p.goldHairlineStrong,
-                    borderRadius: BorderRadius.circular(999),
+                    color: pal.borderStrong,
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
               ),
               const SizedBox(height: 14),
-              _buildHeader(p),
+              _buildHeader(pal),
               const SizedBox(height: 14),
-              _buildConnectionCard(p),
+              _buildConnectionCard(pal),
               const SizedBox(height: 12),
               if (_errorText != null) ...<Widget>[
-                _buildErrorBox(p, _errorText!),
+                _buildErrorBox(pal, _errorText!),
                 const SizedBox(height: 12),
               ],
               if (_isRunning || _phase == _AiRunPhase.completed) ...<Widget>[
-                _buildProgressCard(p),
+                _buildProgressCard(pal),
                 const SizedBox(height: 14),
               ] else ...<Widget>[
-                _buildReferenceCard(p),
+                _buildReferenceCard(pal),
                 const SizedBox(height: 12),
-                _buildPipelineOptionsCard(p),
+                _buildPipelineOptionsCard(pal),
                 const SizedBox(height: 16),
               ],
-              _buildFooterActions(p),
+              _buildFooterActions(pal),
             ],
           ),
         ),
@@ -442,18 +440,11 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
   Widget _buildHeader(AtelierPalette pal) {
     return Row(
       children: <Widget>[
-        Container(
-          width: 40,
-          height: 40,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: pal.liquidGoldGradient,
-          ),
-          child: Icon(
-            Icons.auto_fix_high_rounded,
-            size: 20,
-            color: pal.onGoldInk,
-          ),
+        const EditorialFeatureThumbnail(
+          asset: EditorialAsset.aiBroadcastMaster,
+          width: 58,
+          height: 44,
+          radius: 8,
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -461,18 +452,19 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
-                'COLAB T4 CLOUD STUDIO',
-                style: AtelierTypography.sectionKicker(pal),
+                'AI Broadcast Restore',
+                style: AtelierTypography.editorialHeadline(pal, size: 17.5),
               ),
               const SizedBox(height: 2),
               Text(
-                '6-Stage AI Broadcast Restoration',
-                style: AtelierTypography.cardTitle(pal),
+                '6-stage GPU restoration on Colab T4',
+                style: AtelierTypography.bodyMuted(pal, size: 11.5),
               ),
             ],
           ),
         ),
         IconButton(
+          tooltip: 'Close',
           onPressed: _isRunning ? null : () => Navigator.of(context).pop(),
           icon: Icon(Icons.close_rounded, color: pal.textSecondary),
         ),
@@ -485,7 +477,7 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
     final String statusText = _checkingHealth
         ? 'Checking Colab T4 tunnel...'
         : (healthy
-            ? 'Connected (${_health!.latencyMs} ms) • ${_health!.gpuName ?? 'GPU'}'
+            ? 'Connected (${_health!.latencyMs} ms) · ${_health!.gpuName ?? 'GPU'}'
             : (_urlController.text.trim().isEmpty
                 ? 'Paste your Colab trycloudflare.com URL'
                 : 'Tunnel offline — tap Edit to update URL'));
@@ -504,7 +496,7 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: _checkingHealth
-                      ? pal.goldBright
+                      ? pal.warningAmber
                       : (healthy ? pal.safeEmerald : pal.recordCrimson),
                 ),
               ),
@@ -529,7 +521,8 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
                     });
                   },
                   style: TextButton.styleFrom(
-                    foregroundColor: pal.goldMid,
+                    foregroundColor:
+                        pal.isDark ? pal.goldBright : pal.crimsonAccent,
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                     minimumSize: Size.zero,
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -604,19 +597,19 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Text(
-                      'Pro Reference Voice Matching',
+                      'Reference Voice Matching',
                       style: AtelierTypography.cardTitle(pal),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       hasRef
                           ? p.basename(_referencePath!)
-                          : 'Optional: match tonal curve via Silero VAD + FIR',
+                          : 'Optional: match tonal curve via Silero VAD & FIR',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 11.5,
-                        color: hasRef ? pal.goldBright : pal.textSecondary,
+                        color: hasRef ? pal.goldText : pal.textSecondary,
                       ),
                     ),
                   ],
@@ -644,7 +637,7 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
                   icon: Icon(
                     Icons.audio_file_outlined,
                     size: 16,
-                    color: pal.goldBright,
+                    color: pal.isDark ? pal.goldMid : pal.crimsonAccent,
                   ),
                   label: const Text('Attach'),
                 ),
@@ -654,7 +647,7 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
             const SizedBox(height: 6),
             StudioGoldSlider(
               label: 'Match α',
-              subtitle: 'Tonal Blend Strength',
+              subtitle: 'Tonal blend strength',
               valueText: '${(_options.matchAlpha * 100).round()}%',
               value: _options.matchAlpha,
               min: 0.0,
@@ -674,15 +667,15 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
 
   Widget _buildPipelineOptionsCard(AtelierPalette pal) {
     return VelvetCard(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Text(
-            'AI Restoration Chain',
-            style: AtelierTypography.cardTitle(pal),
+            'Restoration Chain',
+            style: AtelierTypography.editorialHeadline(pal, size: 15.5),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           _optionSwitch(
             pal,
             title: 'Surgical Mouth-Click & Plosive Removal',
@@ -692,28 +685,30 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
               () => _options = _options.copyWith(skipDeclick: !on),
             ),
           ),
+          Divider(height: 12, color: pal.borderSubtle),
           _optionSwitch(
             pal,
             title: '48 kHz Air Super-Resolution',
-            subtitle: 'Stage 5: MossFormer2_SR_48K studio shimmer',
+            subtitle: 'Stage 5: MossFormer2_SR_48K high-frequency detail',
             value: !_options.skipSr,
             onChanged: (bool on) => setState(
               () => _options = _options.copyWith(skipSr: !on),
             ),
           ),
+          Divider(height: 12, color: pal.borderSubtle),
           _optionSwitch(
             pal,
             title: 'Apollo Codec Artifact Rescue',
-            subtitle: 'Stage 3: Enable for compressed WhatsApp / MP3 clips',
+            subtitle: 'Stage 3: Enable for compressed WhatsApp or MP3 clips',
             value: _options.enableApollo,
             onChanged: (bool on) => setState(
               () => _options = _options.copyWith(enableApollo: on),
             ),
           ),
-          Divider(height: 16, color: pal.goldHairline),
+          Divider(height: 18, color: pal.borderSubtle),
           StudioGoldSlider(
             label: 'Consonant Shield',
-            subtitle: 'Stage 2 High-Freq Blend',
+            subtitle: 'Stage 2 high-frequency blend',
             valueText: '${(_options.consonantMix * 100).round()}%',
             value: _options.consonantMix,
             min: 0.0,
@@ -725,13 +720,13 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
               });
             },
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Row(
             children: <Widget>[
               Text(
                 'Target Loudness',
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: 12.5,
                   fontWeight: FontWeight.w700,
                   color: pal.textPrimary,
                 ),
@@ -770,7 +765,7 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
       children: <Widget>[
         Expanded(
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 5),
+            padding: const EdgeInsets.symmetric(vertical: 3),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
@@ -782,14 +777,16 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
                     color: pal.textPrimary,
                   ),
                 ),
+                const SizedBox(height: 1),
                 Text(
                   subtitle,
-                  style: TextStyle(fontSize: 10.5, color: pal.textMuted),
+                  style: TextStyle(fontSize: 11, color: pal.textSecondary),
                 ),
               ],
             ),
           ),
         ),
+        const SizedBox(width: 8),
         Switch(
           value: value,
           onChanged: (bool next) {
@@ -820,8 +817,7 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
           : 'Queued on Colab T4 GPU...',
       _AiRunPhase.downloading =>
         'Downloading 48 kHz Broadcast Master (${(_transferProgress * 100).round()}%)',
-      _AiRunPhase.completed =>
-        'AI Broadcast Master Loaded in Acoustic Stage!',
+      _AiRunPhase.completed => 'AI Broadcast Master loaded in Studio Stage',
       _ => '',
     };
 
@@ -841,27 +837,30 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
                     fontWeight: FontWeight.w700,
                     color: _phase == _AiRunPhase.completed
                         ? pal.safeEmerald
-                        : pal.goldBright,
+                        : pal.textPrimary,
                   ),
                 ),
               ),
-              Text(
-                '${(barProgress * 100).round()}%',
-                style: AtelierTypography.meterValue(pal),
+              const SizedBox(width: 8),
+              EditorialStateBadge(
+                label: '${(barProgress * 100).round()}%',
+                tone: _phase == _AiRunPhase.completed
+                    ? EditorialBadgeTone.success
+                    : EditorialBadgeTone.active,
               ),
             ],
           ),
           const SizedBox(height: 10),
           ClipRRect(
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: BorderRadius.circular(3),
             child: LinearProgressIndicator(
               value: barProgress.clamp(0.0, 1.0),
-              minHeight: 6,
-              backgroundColor: pal.goldHairline,
+              minHeight: 5,
+              backgroundColor: pal.surfacePressed,
               valueColor: AlwaysStoppedAnimation<Color>(
                 _phase == _AiRunPhase.completed
                     ? pal.safeEmerald
-                    : pal.goldBright,
+                    : pal.crimsonAccent,
               ),
             ),
           ),
@@ -888,10 +887,12 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
 
     final Color iconColor = done
         ? pal.safeEmerald
-        : (active ? pal.goldBright : pal.textMuted);
+        : (active
+            ? (pal.isDark ? pal.goldMid : pal.crimsonAccent)
+            : pal.textMuted);
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 4.5),
       child: Row(
         children: <Widget>[
           Icon(
@@ -914,9 +915,14 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
               ),
             ),
           ),
-          Text(
-            desc,
-            style: TextStyle(fontSize: 10, color: pal.textMuted),
+          Flexible(
+            child: Text(
+              desc,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.end,
+              style: TextStyle(fontSize: 10.5, color: pal.textMuted),
+            ),
           ),
         ],
       ),
@@ -927,8 +933,8 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: pal.recordCrimson.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(14),
+        color: pal.dangerSoft,
+        borderRadius: BorderRadius.circular(AtelierRadius.control),
         border: Border.all(color: pal.recordCrimson.withValues(alpha: 0.55)),
       ),
       child: Row(
@@ -958,7 +964,7 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
     if (_isRunning) {
       return OutlinedButton.icon(
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size(0, 48),
+          minimumSize: const Size(0, 46),
           foregroundColor: pal.recordCrimson,
           side: BorderSide(color: pal.recordCrimson.withValues(alpha: 0.65)),
         ),

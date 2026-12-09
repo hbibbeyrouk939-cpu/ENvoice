@@ -205,7 +205,15 @@ class MomentaryLufsMeter {
     filled_ = 0;
     running_sum_ = 0.0;
     drift_counter_ = 0;
+    hop_counter_ = 0;
     last_lufs_ = kMinDbfs;
+    max_momentary_lufs_ = kMinDbfs;
+    // ITU-R BS.1770-4 gated integrated loudness histogram (-70..+10 LUFS in 0.5 LU bins)
+    hist_counts_.fill(0);
+    hist_power_sum_.fill(0.0);
+    ungated_block_count_ = 0;
+    ungated_power_sum_ = 0.0;
+    total_abs_gated_blocks_ = 0;
   }
 
   inline void processFrame(const double* sample_per_ch, int32_t num_channels) noexcept {
@@ -244,15 +252,80 @@ class MomentaryLufsMeter {
     if (mean_pwr <= 1e-12) {
       last_lufs_ = kMinDbfs;
     } else {
-      last_lufs_ = static_cast<float>(
-          std::max<double>(static_cast<double>(kMinDbfs), -0.691 + 10.0 * std::log10(mean_pwr)));
+      const double lufs = std::max<double>(
+          static_cast<double>(kMinDbfs), -0.691 + 10.0 * std::log10(mean_pwr));
+      last_lufs_ = static_cast<float>(lufs);
+      if (lufs > static_cast<double>(max_momentary_lufs_)) {
+        max_momentary_lufs_ = static_cast<float>(lufs);
+      }
+
+      // Accumulate 75%-overlapping 400 ms blocks (100 ms hop) for BS.1770-4 Integrated LUFS
+      const size_t hop_samples = std::max<size_t>(1, window_samples_ / 4);
+      if (filled_ >= window_samples_ && (++hop_counter_ >= hop_samples)) {
+        hop_counter_ = 0;
+        ungated_block_count_++;
+        ungated_power_sum_ += mean_pwr;
+        if (lufs > -70.0) {
+          const int32_t bin = std::clamp<int32_t>(
+              static_cast<int32_t>(std::floor((lufs - kHistMinLufs) * kHistBinsPerLu)),
+              0,
+              static_cast<int32_t>(kHistBins - 1));
+          hist_counts_[static_cast<size_t>(bin)] += 1;
+          hist_power_sum_[static_cast<size_t>(bin)] += mean_pwr;
+          total_abs_gated_blocks_ += 1;
+        }
+      }
     }
   }
 
   inline float momentaryLufs() const noexcept { return last_lufs_; }
+  inline float maxMomentaryLufs() const noexcept { return max_momentary_lufs_; }
+
+  /* Computes exact ITU-R BS.1770-4 two-pass gated Integrated LUFS (-70 LUFS abs, -10 LU rel).
+   * Falls back cleanly to ungated or max momentary LUFS for clips shorter than 400 ms. */
+  float integratedLufs() const noexcept {
+    if (total_abs_gated_blocks_ > 0) {
+      double abs_sum = 0.0;
+      for (size_t i = 0; i < kHistBins; ++i) {
+        abs_sum += hist_power_sum_[i];
+      }
+      const double abs_mean = abs_sum / static_cast<double>(total_abs_gated_blocks_);
+      const double abs_lufs = -0.691 + 10.0 * std::log10(std::max(abs_mean, 1e-12));
+      const double rel_thresh = abs_lufs - 10.0;
+
+      uint64_t rel_count = 0;
+      double rel_sum = 0.0;
+      for (size_t i = 0; i < kHistBins; ++i) {
+        if (hist_counts_[i] == 0) continue;
+        const double bin_lufs = kHistMinLufs + (static_cast<double>(i) + 0.5) / kHistBinsPerLu;
+        if (bin_lufs >= rel_thresh) {
+          rel_count += hist_counts_[i];
+          rel_sum += hist_power_sum_[i];
+        }
+      }
+      if (rel_count > 0) {
+        const double rel_mean = rel_sum / static_cast<double>(rel_count);
+        return static_cast<float>(std::max<double>(
+            static_cast<double>(kMinDbfs), -0.691 + 10.0 * std::log10(std::max(rel_mean, 1e-12))));
+      }
+      return static_cast<float>(std::max<double>(static_cast<double>(kMinDbfs), abs_lufs));
+    }
+
+    if (ungated_block_count_ > 0) {
+      const double mean = ungated_power_sum_ / static_cast<double>(ungated_block_count_);
+      if (mean > 1e-12) {
+        return static_cast<float>(std::max<double>(
+            static_cast<double>(kMinDbfs), -0.691 + 10.0 * std::log10(mean)));
+      }
+    }
+    return (max_momentary_lufs_ > kMinDbfs) ? max_momentary_lufs_ : last_lufs_;
+  }
 
  private:
   static constexpr size_t kMaxWindowCap = 38400;  // 400 ms @ 96 kHz (19,200 @ 48 kHz)
+  static constexpr double kHistMinLufs = -70.0;
+  static constexpr double kHistBinsPerLu = 2.0;   // 0.5 LU resolution
+  static constexpr size_t kHistBins = 160;        // -70.0 .. +10.0 LUFS
   double sample_rate_ = 48000.0;
   size_t window_samples_ = 19200;
   std::array<Biquad, ATELIER_MAX_CHANNELS> k_stage1_{};
@@ -262,7 +335,14 @@ class MomentaryLufsMeter {
   size_t filled_ = 0;
   double running_sum_ = 0.0;
   int32_t drift_counter_ = 0;
+  size_t hop_counter_ = 0;
   float last_lufs_ = kMinDbfs;
+  float max_momentary_lufs_ = kMinDbfs;
+  std::array<uint64_t, kHistBins> hist_counts_{};
+  std::array<double, kHistBins> hist_power_sum_{};
+  uint64_t ungated_block_count_ = 0;
+  double ungated_power_sum_ = 0.0;
+  uint64_t total_abs_gated_blocks_ = 0;
 };
 
 // =============================================================================
@@ -377,7 +457,25 @@ class Stage8TruePeakLimiterAndLufs {
     return max_gr_db;
   }
 
+  /* Feeds ITU-R BS.1770-4 K-weighted LUFS meter during DRY bypass without altering samples. */
+  void measureBypassOnly(
+      const float* interleaved,
+      int32_t num_frames,
+      int32_t num_channels) noexcept {
+    for (int32_t f = 0; f < num_frames; ++f) {
+      const int32_t base = f * num_channels;
+      double frame_in[ATELIER_MAX_CHANNELS] = {0.0, 0.0};
+      for (int32_t ch = 0; ch < num_channels; ++ch) {
+        const float raw = interleaved[base + ch];
+        frame_in[ch] = std::isfinite(raw) ? static_cast<double>(raw) : 0.0;
+      }
+      lufs_meter_.processFrame(frame_in, num_channels);
+    }
+  }
+
   inline float momentaryLufs() const noexcept { return lufs_meter_.momentaryLufs(); }
+  inline float integratedLufs() const noexcept { return lufs_meter_.integratedLufs(); }
+  inline float maxMomentaryLufs() const noexcept { return lufs_meter_.maxMomentaryLufs(); }
   inline size_t lookaheadSamples() const noexcept { return audio_delay_samples_; }
 
  private:

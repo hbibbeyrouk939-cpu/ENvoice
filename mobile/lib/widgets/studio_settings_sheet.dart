@@ -7,13 +7,15 @@ import '../core/audio_session_guard.dart';
 import '../core/colab_health_client.dart';
 import '../ffi/dsp_bindings.dart';
 import '../theme/atelier_theme.dart';
+import '../theme/theme_controller.dart';
+import 'editorial_components.dart';
 import 'gold_chrome.dart';
 
-/// Opens ENvoice Studio Settings, Colab Tunnel Config & Hardware Diagnostics.
+/// Opens Screen 7 — Studio Settings, Dual-Theme Switcher, Colab Tunnel Config
+/// & Native Hardware Diagnostics.
 Future<void> showStudioSettingsSheet(
   BuildContext context, {
-  required bool isDark,
-  required VoidCallback onToggleTheme,
+  required StudioThemeController themeController,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -21,23 +23,18 @@ Future<void> showStudioSettingsSheet(
     useSafeArea: true,
     backgroundColor: Colors.transparent,
     builder: (BuildContext _) {
-      return StudioSettingsSheet(
-        initialIsDark: isDark,
-        onToggleTheme: onToggleTheme,
-      );
+      return StudioSettingsSheet(themeController: themeController);
     },
   );
 }
 
 class StudioSettingsSheet extends StatefulWidget {
   const StudioSettingsSheet({
-    required this.initialIsDark,
-    required this.onToggleTheme,
+    required this.themeController,
     super.key,
   });
 
-  final bool initialIsDark;
-  final VoidCallback onToggleTheme;
+  final StudioThemeController themeController;
 
   @override
   State<StudioSettingsSheet> createState() => _StudioSettingsSheetState();
@@ -51,7 +48,6 @@ class _StudioSettingsSheetState extends State<StudioSettingsSheet> {
     text: StudioConnectionConfig.defaultStudioPin,
   );
 
-  late bool _isDark;
   NativeDspProbeResult? _dspProbe;
   AudioDiagnostics? _audioDiag;
   StudioPermissionsSnapshot? _permissions;
@@ -63,7 +59,6 @@ class _StudioSettingsSheetState extends State<StudioSettingsSheet> {
   @override
   void initState() {
     super.initState();
-    _isDark = widget.initialIsDark;
     unawaited(_bootstrap());
   }
 
@@ -155,17 +150,19 @@ class _StudioSettingsSheetState extends State<StudioSettingsSheet> {
     final bool audioOk = _audioDiag?.passed ?? false;
     final bool permsOk = _permissions?.allGranted ?? false;
     final bool colabOk = _colabHealth?.healthy ?? false;
-    final String oboeTag = (_dspProbe?.hasOboe ?? false) ? 'YES' : 'HOST SIM';
+    final String oboeTag = (_dspProbe?.hasOboe ?? false) ? 'Active' : 'Host Sim';
     final int stCode = _dspProbe?.selfTestCode ?? -1;
-    final String selfTestTag = stCode == 0 ? 'PASS' : 'FAIL ($stCode)';
+    final String selfTestTag = stCode == 0 ? 'Pass' : 'Fail ($stCode)';
 
     return Container(
       margin: EdgeInsets.only(bottom: bottomInset),
       decoration: BoxDecoration(
-        color: pal.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+        color: pal.scaffoldBg,
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(AtelierRadius.sheet),
+        ),
         border: Border(
-          top: BorderSide(color: pal.goldHairlineStrong, width: 1.2),
+          top: BorderSide(color: pal.borderStrong, width: 1.0),
         ),
       ),
       child: ConstrainedBox(
@@ -173,91 +170,118 @@ class _StudioSettingsSheetState extends State<StudioSettingsSheet> {
           maxHeight: MediaQuery.of(context).size.height * 0.88,
         ),
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 28),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               Center(
                 child: Container(
-                  width: 42,
+                  width: 36,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: pal.goldHairlineStrong,
-                    borderRadius: BorderRadius.circular(999),
+                    color: pal.borderStrong,
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
               ),
               const SizedBox(height: 14),
               Row(
                 children: <Widget>[
-                  const AtelierBrandMark(size: 38, radius: 10),
+                  const AtelierBrandMark(size: 38, radius: 9),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
                         Text(
-                          'ENVOICE SETTINGS & DIAGNOSTICS',
-                          style: AtelierTypography.sectionKicker(pal),
+                          'Settings & Diagnostics',
+                          style: AtelierTypography.editorialHeadline(
+                            pal,
+                            size: 18,
+                          ),
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '48 kHz ARM64 • 16 KB ELF • Zero SCO',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: pal.textSecondary,
-                          ),
+                          '48 kHz Oboe engine · zero-SCO media routing',
+                          style: AtelierTypography.bodyMuted(pal, size: 11.5),
                         ),
                       ],
                     ),
                   ),
                   IconButton(
+                    tooltip: 'Close Settings',
                     onPressed: () => Navigator.of(context).pop(),
                     icon: Icon(Icons.close_rounded, color: pal.textSecondary),
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               VelvetCard(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 6,
-                ),
-                child: SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(
-                    'Pure Black OLED Dark Mode',
-                    style: AtelierTypography.cardTitle(pal),
-                  ),
-                  subtitle: Text(
-                    _isDark
-                        ? 'Pure #000000 velvet studio theme'
-                        : 'Pure #FFFFFF crisp daylight theme',
-                    style: TextStyle(fontSize: 11, color: pal.textSecondary),
-                  ),
-                  value: _isDark,
-                  onChanged: (bool next) {
-                    setState(() => _isDark = next);
-                    widget.onToggleTheme();
+                padding: const EdgeInsets.all(14),
+                child: ListenableBuilder(
+                  listenable: widget.themeController,
+                  builder: (BuildContext _, Widget? _) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: <Widget>[
+                            Text(
+                              'Appearance',
+                              style: AtelierTypography.cardTitle(pal),
+                            ),
+                            EditorialStateBadge(
+                              label: pal.isDark
+                                  ? 'Velvet Noir'
+                                  : 'Velvet Editorial',
+                              tone: EditorialBadgeTone.neutral,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          widget.themeController.label,
+                          style: AtelierTypography.bodyMuted(pal, size: 11.5),
+                        ),
+                        const SizedBox(height: 12),
+                        EditorialThemeSelector(
+                          currentMode: widget.themeController.themeMode,
+                          onChanged: (ThemeMode mode) {
+                            unawaited(widget.themeController.setThemeMode(mode));
+                          },
+                        ),
+                      ],
+                    );
                   },
                 ),
               ),
               const SizedBox(height: 12),
               _buildDiagCard(
                 pal,
-                title: 'Colab T4 AI Backend (/health)',
-                passed: colabOk,
-                pending: _pingingColab,
+                title: 'Colab T4 AI Backend',
+                statusLabel: _pingingColab
+                    ? 'Pinging'
+                    : (_colabHealth == null
+                        ? 'Standby'
+                        : (colabOk ? 'Online' : 'Offline')),
+                tone: _pingingColab
+                    ? EditorialBadgeTone.warning
+                    : (_colabHealth == null
+                        ? EditorialBadgeTone.neutral
+                        : (colabOk
+                            ? EditorialBadgeTone.success
+                            : EditorialBadgeTone.error)),
                 lines: _colabHealth == null
                     ? const <String>[
                         'Configure your trycloudflare.com HTTPS tunnel URL.',
                       ]
                     : (_colabHealth!.healthy
                         ? <String>[
-                            'Connected (${_colabHealth!.latencyMs} ms) • '
+                            'Connected (${_colabHealth!.latencyMs} ms) · '
                                 'GPU: ${_colabHealth!.gpuName ?? 'CPU'}',
-                            'Queue: ${_colabHealth!.queuedJobs} • '
-                                'Poll: ${_colabHealth!.pollIntervalSec}s',
+                            'Queue: ${_colabHealth!.queuedJobs} · '
+                                'Poll interval: ${_colabHealth!.pollIntervalSec}s',
                           ]
                         : <String>[
                             'Unreachable: ${_colabHealth!.errorMessage ?? 'error'}',
@@ -310,15 +334,21 @@ class _StudioSettingsSheetState extends State<StudioSettingsSheet> {
               _buildDiagCard(
                 pal,
                 title: 'Native C++20 DSP & Oboe 1.11.2',
-                passed: dspOk,
-                pending: _runningChecks && _dspProbe == null,
+                statusLabel: _runningChecks && _dspProbe == null
+                    ? 'Probing'
+                    : (dspOk ? 'Verified' : 'Check'),
+                tone: _runningChecks && _dspProbe == null
+                    ? EditorialBadgeTone.warning
+                    : (dspOk
+                        ? EditorialBadgeTone.success
+                        : EditorialBadgeTone.error),
                 lines: _dspProbe == null
                     ? const <String>['Probing libatelier_dsp.so...']
                     : <String>[
-                        'ABI v${_dspProbe!.abiVersion} • '
-                            '${_dspProbe!.sampleRateHz} Hz • '
+                        'ABI v${_dspProbe!.abiVersion} · '
+                            '${_dspProbe!.sampleRateHz} Hz · '
                             'Oboe: $oboeTag',
-                        '8-Stage Self-Test: $selfTestTag',
+                        '8-stage self-test: $selfTestTag',
                       ],
                 action: OutlinedButton.icon(
                   onPressed: _runningChecks
@@ -333,16 +363,22 @@ class _StudioSettingsSheetState extends State<StudioSettingsSheet> {
               const SizedBox(height: 12),
               _buildDiagCard(
                 pal,
-                title: 'Android 48 kHz Session (MODE_NORMAL)',
-                passed: audioOk,
-                pending: _runningChecks && _audioDiag == null,
+                title: 'Android 48 kHz Session',
+                statusLabel: _runningChecks && _audioDiag == null
+                    ? 'Checking'
+                    : (audioOk ? 'Locked' : 'Warning'),
+                tone: _runningChecks && _audioDiag == null
+                    ? EditorialBadgeTone.warning
+                    : (audioOk
+                        ? EditorialBadgeTone.success
+                        : EditorialBadgeTone.warning),
                 lines: _audioDiag == null
                     ? const <String>['Configuring AudioManager...']
                     : <String>[
-                        'API ${_audioDiag!.apiLevel} • '
+                        'API ${_audioDiag!.apiLevel} · '
                             '${_audioDiag!.audioModeName} '
-                            '(SCO Banned: ${_audioDiag!.scoBanned ? 'YES' : 'NO'})',
-                        'Mic: ${_audioDiag!.preferredInputLabel} • '
+                            '(SCO banned: ${_audioDiag!.scoBanned ? 'Yes' : 'No'})',
+                        'Mic: ${_audioDiag!.preferredInputLabel} · '
                             'Cascade: ${_audioDiag!.inputPresetCascade.join(' → ')}',
                       ],
               ),
@@ -350,20 +386,26 @@ class _StudioSettingsSheetState extends State<StudioSettingsSheet> {
               _buildDiagCard(
                 pal,
                 title: 'Studio Permissions',
-                passed: permsOk,
-                pending: _runningChecks && _permissions == null,
+                statusLabel: _runningChecks && _permissions == null
+                    ? 'Checking'
+                    : (permsOk ? 'Granted' : 'Required'),
+                tone: _runningChecks && _permissions == null
+                    ? EditorialBadgeTone.warning
+                    : (permsOk
+                        ? EditorialBadgeTone.success
+                        : EditorialBadgeTone.warning),
                 lines: _permissions == null
-                    ? const <String>['Checking permissions...']
+                    ? const <String>['Checking runtime permissions...']
                     : <String>[
-                        'Microphone: ${_permissions!.microphoneGranted ? 'GRANTED' : 'REQUIRED'}',
-                        'Notifications: ${_permissions!.notificationsGranted ? 'GRANTED' : 'REQUIRED'}',
+                        'Microphone: ${_permissions!.microphoneGranted ? 'Granted' : 'Required'}',
+                        'Notifications: ${_permissions!.notificationsGranted ? 'Granted' : 'Required'}',
                       ],
                 action: permsOk
                     ? null
                     : LiquidGoldButton(
                         height: 44,
                         label: 'Grant Mic & Notification Access',
-                        icon: Icons.mic_rounded,
+                        icon: Icons.mic_none_rounded,
                         onPressed: () {
                           unawaited(_requestPermissions());
                         },
@@ -379,36 +421,23 @@ class _StudioSettingsSheetState extends State<StudioSettingsSheet> {
   Widget _buildDiagCard(
     AtelierPalette pal, {
     required String title,
-    required bool passed,
-    required bool pending,
+    required String statusLabel,
+    required EditorialBadgeTone tone,
     required List<String> lines,
     Widget? action,
   }) {
-    final Color statusColor = pending
-        ? pal.goldBright
-        : (passed ? pal.safeEmerald : pal.recordCrimson);
-
     return VelvetCard(
       padding: const EdgeInsets.all(14),
-      highlighted: passed,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Row(
             children: <Widget>[
-              Icon(
-                pending
-                    ? Icons.hourglass_top_rounded
-                    : (passed
-                        ? Icons.check_circle_rounded
-                        : Icons.radio_button_unchecked_rounded),
-                color: statusColor,
-                size: 18,
-              ),
-              const SizedBox(width: 8),
               Expanded(
                 child: Text(title, style: AtelierTypography.cardTitle(pal)),
               ),
+              const SizedBox(width: 8),
+              EditorialStateBadge(label: statusLabel, tone: tone),
             ],
           ),
           const SizedBox(height: 8),
@@ -417,7 +446,7 @@ class _StudioSettingsSheetState extends State<StudioSettingsSheet> {
               padding: const EdgeInsets.only(bottom: 3),
               child: Text(
                 line,
-                style: TextStyle(fontSize: 12, color: pal.textSecondary),
+                style: AtelierTypography.bodyMuted(pal, size: 12),
               ),
             ),
           if (action != null) ...<Widget>[

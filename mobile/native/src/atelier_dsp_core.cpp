@@ -16,15 +16,17 @@ namespace {
 
 using namespace atelier::dsp;
 
+/* Transparent Studio Reference defaults so recorded and imported audio/video
+ * play back at 100% original fidelity until the user engages any effect. */
 inline AtelierDspParams makeDefaultParams() noexcept {
   AtelierDspParams p{};
-  p.style_preset = ATELIER_STYLE_STANDARD;
+  p.style_preset = ATELIER_STYLE_NATURAL;
   p.bass_db = 0.0f;
   p.mids_db = 0.0f;
   p.treble_db = 0.0f;
-  p.warmth_amount = 0.05f;
-  p.deesser_amount = 0.35f;
-  p.boost_level = 5.0f;
+  p.warmth_amount = 0.0f;
+  p.deesser_amount = 0.0f;
+  p.boost_level = 0.0f;
   p.noise_reduction = 0.0f;
   p.reverb_space = ATELIER_REVERB_OFF;
   p.reverb_mix = 0.0f;
@@ -95,9 +97,24 @@ class AtelierProcessor {
     reconfigureAllStages();
   }
 
+  /* Returns true when every active processing stage is at unity neutral
+   * (Natural preset + all EQ/Warmth/De-Esser/Boost/NR/Space off). */
+  bool isUnityTransparent() const noexcept {
+    return params_.style_preset == ATELIER_STYLE_NATURAL &&
+           std::abs(params_.bass_db) < 0.01f &&
+           std::abs(params_.mids_db) < 0.01f &&
+           std::abs(params_.treble_db) < 0.01f &&
+           params_.warmth_amount <= 0.005f &&
+           params_.deesser_amount <= 0.005f &&
+           params_.boost_level <= 0.01f &&
+           params_.noise_reduction <= 0.005f &&
+           (params_.reverb_space == ATELIER_REVERB_OFF || params_.reverb_mix <= 0.005f) &&
+           (params_.echo_enabled == 0 || params_.echo_mix <= 0.005f);
+  }
+
   /* Zero-allocation, lock-free unified 8-stage DSP block processor.
    * Slices arbitrarily sized caller buffers into <= 480-frame (10 ms) sub-blocks
-   * so live Oboe callbacks and >50x offline bounce produce 100% bit-exact output. */
+   * so live Oboe callbacks and offline bounce produce 100% bit-exact output. */
   int32_t processBlock(
       const float* input_interleaved,
       float* output_interleaved,
@@ -115,6 +132,7 @@ class AtelierProcessor {
     double out_sum_sq = 0.0;
     double block_max_gr_db = 0.0;
     const bool bypass = (params_.bypass_all != 0);
+    const bool unity_transparent = !bypass && isUnityTransparent();
 
     int32_t frame_offset = 0;
     while (frame_offset < num_frames) {
@@ -122,7 +140,9 @@ class AtelierProcessor {
           ATELIER_BLOCK_FRAMES, num_frames - frame_offset);
       const int32_t sample_offset = frame_offset * num_channels;
 
-      if (bypass) {
+      if (bypass || unity_transparent) {
+        // Bit-transparent audiophile passthrough: 0 coloring, 0 dynamic compression,
+        // while keeping ITU-R BS.1770-4 K-weighted LUFS metering 100% live & accurate.
         for (int32_t i = 0; i < chunk_frames * num_channels; ++i) {
           const float raw = input_interleaved[sample_offset + i];
           const double x = std::isfinite(raw) ? static_cast<double>(raw) : 0.0;
@@ -131,11 +151,13 @@ class AtelierProcessor {
           out_sum_sq += x * x;
           output_interleaved[sample_offset + i] = static_cast<float>(x);
         }
+        stage8_limiter_lufs_.measureBypassOnly(
+            output_interleaved + sample_offset, chunk_frames, num_channels);
         frame_offset += chunk_frames;
         continue;
       }
 
-      // Stage 1: Copy to double scratch + DC Blocker (5 Hz) + Protective HPF (55-80 Hz)
+      // Stage 1: Copy to double scratch + DC Blocker (5 Hz) + Tailored Protective HPF
       for (int32_t f = 0; f < chunk_frames; ++f) {
         const int32_t local_base = f * num_channels;
         const int32_t global_base = sample_offset + local_base;
@@ -150,11 +172,11 @@ class AtelierProcessor {
         }
       }
 
-      // Stage 2: Manual Noise Reduction (RNNoise v0.2 / Expander + >4.5 kHz Consonant Guard)
+      // Stage 2: 8-Band Spectral Noise Reduction + Impulsive Mouth-Click Suppressor
       stage2_nr_.processInPlace(
           scratch_.data(), chunk_frames, num_channels, params_.noise_reduction);
 
-      // Stages 3, 4, 5: Style EQ -> Tone EQ + Sub-Harmonic Warmth -> Dynamic De-Esser (6.8 kHz)
+      // Stages 3, 4, 5: Style EQ -> Tone EQ + Analog Warmth -> Split-Band De-Esser (6.8 kHz)
       for (int32_t f = 0; f < chunk_frames; ++f) {
         const int32_t local_base = f * num_channels;
         for (int32_t ch = 0; ch < num_channels; ++ch) {
@@ -209,7 +231,7 @@ class AtelierProcessor {
       }
 
       // Stage 8: 4x Oversampled (192 kHz) 5.0 ms Lookahead True-Peak Limiter (-1.0 dBTP)
-      //          + ITU-R BS.1770-4 K-weighted 400 ms Momentary LUFS Meter
+      //          + ITU-R BS.1770-4 K-weighted Momentary & Integrated LUFS Meter
       const double lim_gr = stage8_limiter_lufs_.processInPlace(
           scratch_.data(), chunk_frames, num_channels);
       block_max_gr_db = std::min(block_max_gr_db, lim_gr);
@@ -232,13 +254,14 @@ class AtelierProcessor {
     meters_.input_peak_dbfs = linearToDbfs(in_peak);
     meters_.output_peak_dbfs = linearToDbfs(out_peak);
     meters_.rms_dbfs = rms_dbfs;
-    meters_.momentary_lufs = bypass ? rms_dbfs : stage8_limiter_lufs_.momentaryLufs();
+    meters_.momentary_lufs = stage8_limiter_lufs_.momentaryLufs();
     meters_.gain_reduction_db = static_cast<float>(block_max_gr_db);
     meters_.processed_blocks += 1;
     return 0;
   }
 
   AtelierDspMeters getMeters() const noexcept { return meters_; }
+  float getIntegratedLufs() const noexcept { return stage8_limiter_lufs_.integratedLufs(); }
 
  private:
   void reconfigureAllStages() noexcept {
@@ -338,22 +361,42 @@ ATELIER_API int32_t atelier_dsp_self_test(void) {
     return -9;
   }
 
+  // Test 1: Unity-transparent default pass preserves signal bit-for-bit & measures LUFS
+  AtelierDspParams p_unity = atelier::makeDefaultParams();
+  proc->setParams(p_unity);
+
+  std::array<float, ATELIER_BLOCK_FRAMES> in_buf{};
+  std::array<float, ATELIER_BLOCK_FRAMES> out_buf{};
+  for (int32_t i = 0; i < ATELIER_BLOCK_FRAMES; ++i) {
+    const double t = static_cast<double>(i) / static_cast<double>(ATELIER_SAMPLE_RATE);
+    in_buf[static_cast<size_t>(i)] =
+        static_cast<float>(0.35 * std::sin(atelier::dsp::kTwoPi * 1000.0 * t));
+  }
+  if (proc->processBlock(in_buf.data(), out_buf.data(), ATELIER_BLOCK_FRAMES, 1) != 0) {
+    return -8;
+  }
+  for (int32_t i = 0; i < ATELIER_BLOCK_FRAMES; ++i) {
+    if (std::abs(in_buf[static_cast<size_t>(i)] - out_buf[static_cast<size_t>(i)]) > 1e-6f) {
+      return -7;
+    }
+  }
+
+  // Test 2: Full 8-stage active chain (DC removal, 8-band NR, Style, Reverb, Echo, True-Peak, Integrated LUFS)
+  proc->reset();
   AtelierDspParams p = atelier::makeDefaultParams();
-  p.style_preset = ATELIER_STYLE_NATURAL;
-  p.boost_level = 0.0f;
-  p.deesser_amount = 0.0f;
-  p.warmth_amount = 0.0f;
+  p.style_preset = ATELIER_STYLE_STANDARD;
+  p.boost_level = 2.0f;
+  p.noise_reduction = 0.35f;
+  p.deesser_amount = 0.30f;
+  p.warmth_amount = 0.20f;
   p.reverb_space = ATELIER_REVERB_ROOM;
-  p.reverb_mix = 0.12f;
+  p.reverb_mix = 0.14f;
   p.echo_enabled = 1;
   p.echo_mix = 0.20f;
   proc->setParams(p);
 
-  std::array<float, ATELIER_BLOCK_FRAMES> in_buf{};
-  std::array<float, ATELIER_BLOCK_FRAMES> out_buf{};
-
-  // Feed 15 blocks (150 ms) of DC + 1 kHz vocal test tone (clears 5 ms lookahead + HPF transient)
-  constexpr int32_t kNumBlocks = 15;
+  // Feed 60 blocks (600 ms) of DC + 1 kHz vocal test tone so 400 ms BS.1770-4 gated blocks fill
+  constexpr int32_t kNumBlocks = 60;
   for (int32_t blk = 0; blk < kNumBlocks; ++blk) {
     for (int32_t i = 0; i < ATELIER_BLOCK_FRAMES; ++i) {
       const double t = static_cast<double>(blk * ATELIER_BLOCK_FRAMES + i) /
@@ -383,7 +426,7 @@ ATELIER_API int32_t atelier_dsp_self_test(void) {
   if (std::abs(mean) > 0.04) {
     return -12;
   }
-  if (rms < 0.18 || rms > 0.45) {
+  if (rms < 0.15 || rms > 0.70) {
     return -13;
   }
   if (peak > 0.892) {  // Strictly <= -1.0 dBTP ceiling
@@ -394,7 +437,8 @@ ATELIER_API int32_t atelier_dsp_self_test(void) {
   if (meters.processed_blocks != kNumBlocks) {
     return -14;
   }
-  if (!std::isfinite(meters.momentary_lufs) || meters.momentary_lufs < -30.0f) {
+  const float int_lufs = proc->getIntegratedLufs();
+  if (!std::isfinite(int_lufs) || int_lufs < -30.0f || int_lufs > 0.0f) {
     return -16;
   }
   return 0;
@@ -451,6 +495,14 @@ ATELIER_API int32_t atelier_dsp_get_meters(
   }
   *out_meters = handle->processor.getMeters();
   return 0;
+}
+
+ATELIER_API float atelier_dsp_get_integrated_lufs(
+    const AtelierDspHandle* handle) {
+  if (handle == nullptr) {
+    return atelier::dsp::kMinDbfs;
+  }
+  return handle->processor.getIntegratedLufs();
 }
 
 }  // extern "C"

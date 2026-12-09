@@ -167,6 +167,9 @@ ATELIER_API int32_t atelier_dsp_get_meters(
     const AtelierDspHandle* handle,
     AtelierDspMeters* out_meters);
 
+ATELIER_API float atelier_dsp_get_integrated_lufs(
+    const AtelierDspHandle* handle);
+
 /* --- Streaming WAV I/O, >50x Offline Bounce & Waveform Extraction --- */
 ATELIER_API int32_t atelier_dsp_probe_wav(
     const char* wav_path,

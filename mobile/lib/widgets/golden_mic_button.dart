@@ -6,18 +6,18 @@ import 'package:flutter/services.dart';
 
 import '../theme/atelier_theme.dart';
 
-/// Hero circular studio microphone trigger inspired directly by the
-/// Atelier Voice branding emblem:
-///   - Thin luminous Liquid Gold breathing halo ring.
-///   - Optional symmetrical golden equalizer bars flanking the mic orb.
-///   - Real-time acoustic expansion driven by live Oboe 48 kHz `liveLevel` (0..1).
-///   - Smooth morph between Liquid Gold Mic (idle) and Crimson Stop (recording).
+/// Signature studio microphone trigger for VELVET EDITORIAL & VELVET NOIR.
+///
+/// Architectural matte oxblood (`#56152B`) medallion framed by a calibrated
+/// champagne brass (`#C5A66D`) measurement ring and flanking acoustic bars.
+/// Reacts directly to live Oboe 48 kHz input levels without neon glow halos
+/// or glossy metallic gradients.
 class GoldenMicButton extends StatefulWidget {
   const GoldenMicButton({
     required this.isRecording,
     required this.onPressed,
     this.liveLevel = 0.0,
-    this.size = 104,
+    this.size = 96,
     this.showSymmetricalBars = true,
     super.key,
   });
@@ -34,21 +34,34 @@ class GoldenMicButton extends StatefulWidget {
 
 class _GoldenMicButtonState extends State<GoldenMicButton>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _breathController;
+  late final AnimationController _pulseController;
 
   @override
   void initState() {
     super.initState();
-    _breathController = AnimationController(
+    _pulseController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2400),
+      duration: const Duration(milliseconds: 2200),
     );
-    unawaited(_breathController.repeat(reverse: true));
+    if (widget.isRecording) {
+      unawaited(_pulseController.repeat(reverse: true));
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant GoldenMicButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isRecording && !oldWidget.isRecording) {
+      unawaited(_pulseController.repeat(reverse: true));
+    } else if (!widget.isRecording && oldWidget.isRecording) {
+      _pulseController.stop();
+      _pulseController.value = 0.0;
+    }
   }
 
   @override
   void dispose() {
-    _breathController.dispose();
+    _pulseController.dispose();
     super.dispose();
   }
 
@@ -59,12 +72,14 @@ class _GoldenMicButtonState extends State<GoldenMicButton>
     final double clampedLevel = widget.liveLevel.clamp(0.0, 1.0);
 
     return AnimatedBuilder(
-      animation: _breathController,
+      animation: _pulseController,
       builder: (BuildContext _, Widget? child) {
-        final double breath = Curves.easeInOut.transform(_breathController.value);
-        final double ringDiameter = widget.size * 1.38;
+        final double breath = widget.isRecording
+            ? Curves.easeInOut.transform(_pulseController.value)
+            : 0.0;
+        final double ringDiameter = widget.size * 1.32;
 
-        final Widget orbStack = SizedBox(
+        final Widget medallionStack = SizedBox(
           width: ringDiameter,
           height: ringDiameter,
           child: Stack(
@@ -72,7 +87,7 @@ class _GoldenMicButtonState extends State<GoldenMicButton>
             children: <Widget>[
               CustomPaint(
                 size: Size.square(ringDiameter),
-                painter: _GoldenHaloRingPainter(
+                painter: _CalibratedMicRingPainter(
                   palette: p,
                   breath: breath,
                   isRecording: widget.isRecording,
@@ -85,121 +100,85 @@ class _GoldenMicButtonState extends State<GoldenMicButton>
         );
 
         if (!widget.showSymmetricalBars) {
-          return orbStack;
+          return medallionStack;
         }
 
         return Row(
           mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            _SymmetricalLogoBars(
+            _CalibratedLevelBars(
               palette: p,
               mirrored: true,
               breath: breath,
               isRecording: widget.isRecording,
               liveLevel: clampedLevel,
-              maxHeight: widget.size * 0.56,
+              maxHeight: widget.size * 0.48,
             ),
-            const SizedBox(width: 8),
-            orbStack,
-            const SizedBox(width: 8),
-            _SymmetricalLogoBars(
+            const SizedBox(width: 10),
+            medallionStack,
+            const SizedBox(width: 10),
+            _CalibratedLevelBars(
               palette: p,
               mirrored: false,
               breath: breath,
               isRecording: widget.isRecording,
               liveLevel: clampedLevel,
-              maxHeight: widget.size * 0.56,
+              maxHeight: widget.size * 0.48,
             ),
           ],
         );
       },
       child: Opacity(
         opacity: enabled ? 1.0 : 0.45,
-        child: GestureDetector(
-          onTap: enabled
-              ? () {
-                  unawaited(HapticFeedback.mediumImpact());
-                  widget.onPressed?.call();
-                }
-              : null,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            width: widget.size,
-            height: widget.size,
-            padding: const EdgeInsets.all(2.2),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: widget.isRecording
-                  ? LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: <Color>[
-                        p.goldBright,
-                        p.recordCrimson,
-                        p.crimsonAccent,
-                      ],
-                    )
-                  : p.liquidGoldGradient,
-              boxShadow: <BoxShadow>[
-                BoxShadow(
-                  color: (widget.isRecording ? p.recordCrimson : p.goldMid)
-                      .withValues(
-                    alpha: p.isDark
-                        ? (widget.isRecording ? 0.46 : 0.28)
-                        : (widget.isRecording ? 0.30 : 0.20),
+        child: Semantics(
+          button: true,
+          label: widget.isRecording ? 'Stop recording' : 'Start 48 kHz recording',
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: enabled
+                  ? () {
+                      unawaited(HapticFeedback.mediumImpact());
+                      widget.onPressed?.call();
+                    }
+                  : null,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
+                width: widget.size,
+                height: widget.size,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: widget.isRecording ? p.recordCrimson : p.crimsonAccent,
+                  border: Border.all(
+                    color: widget.isRecording
+                        ? p.onBurgundy.withValues(alpha: 0.72)
+                        : p.goldMid,
+                    width: 1.6,
                   ),
-                  blurRadius: widget.isRecording ? 24 : 16,
-                  spreadRadius: widget.isRecording ? 2 : 0,
                 ),
-              ],
-            ),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  center: const Alignment(-0.25, -0.30),
-                  radius: 0.95,
-                  colors: widget.isRecording
-                      ? <Color>[p.recordCrimson, const Color(0xFF7D0D1B)]
-                      : (p.isDark
-                          ? <Color>[p.stageHaloTop, p.surface]
-                          : <Color>[p.crimsonAccent, const Color(0xFF450812)]),
-                ),
-              ),
-              child: Center(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 180),
-                  child: widget.isRecording
-                      ? Container(
-                          key: const ValueKey<String>('stop_square'),
-                          width: widget.size * 0.28,
-                          height: widget.size * 0.28,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFFFFFF),
-                            borderRadius: BorderRadius.circular(
-                              widget.size * 0.07,
+                child: Center(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 160),
+                    child: widget.isRecording
+                        ? Container(
+                            key: const ValueKey<String>('stop_square'),
+                            width: widget.size * 0.27,
+                            height: widget.size * 0.27,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFFFFF),
+                              borderRadius: BorderRadius.circular(5),
                             ),
-                            boxShadow: const <BoxShadow>[
-                              BoxShadow(
-                                color: Color(0x55FFFFFF),
-                                blurRadius: 8,
-                              ),
-                            ],
+                          )
+                        : Icon(
+                            Icons.mic_none_rounded,
+                            key: const ValueKey<String>('mic_icon'),
+                            size: widget.size * 0.42,
+                            color: p.onBurgundy,
                           ),
-                        )
-                      : ShaderMask(
-                          key: const ValueKey<String>('mic_icon'),
-                          shaderCallback: (Rect bounds) =>
-                              p.liquidGoldGradient.createShader(bounds),
-                          blendMode: BlendMode.srcIn,
-                          child: Icon(
-                            Icons.mic_rounded,
-                            size: widget.size * 0.44,
-                            color: const Color(0xFFFFFFFF),
-                          ),
-                        ),
+                  ),
                 ),
               ),
             ),
@@ -210,8 +189,8 @@ class _GoldenMicButtonState extends State<GoldenMicButton>
   }
 }
 
-class _GoldenHaloRingPainter extends CustomPainter {
-  const _GoldenHaloRingPainter({
+class _CalibratedMicRingPainter extends CustomPainter {
+  const _CalibratedMicRingPainter({
     required this.palette,
     required this.breath,
     required this.isRecording,
@@ -226,58 +205,62 @@ class _GoldenHaloRingPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final Offset center = size.center(Offset.zero);
-    final double baseRadius = size.width * 0.41;
+    final double baseRadius = size.width * 0.42;
 
-    // Outer reactive acoustic wave ring when recording
+    // Precision outer hairline ring
+    final Paint ringPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..color = isRecording
+          ? palette.recordCrimson.withValues(alpha: 0.55)
+          : palette.goldMid.withValues(alpha: palette.isDark ? 0.42 : 0.65);
+    canvas.drawCircle(center, baseRadius, ringPaint);
+
+    // 4 cardinal studio calibration ticks (north, east, south, west)
+    final Paint tickPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2
+      ..strokeCap = StrokeCap.round
+      ..color = isRecording ? palette.recordCrimson : palette.goldMid;
+    for (int i = 0; i < 4; i++) {
+      final double angle = i * (math.pi * 0.5);
+      final Offset p0 = Offset(
+        center.dx + math.cos(angle) * (baseRadius - 3.5),
+        center.dy + math.sin(angle) * (baseRadius - 3.5),
+      );
+      final Offset p1 = Offset(
+        center.dx + math.cos(angle) * (baseRadius + 3.5),
+        center.dy + math.sin(angle) * (baseRadius + 3.5),
+      );
+      canvas.drawLine(p0, p1, tickPaint);
+    }
+
+    // Live input excursion ring strictly while recording
     if (isRecording) {
-      final double pulseRadius =
-          baseRadius + size.width * (0.04 + 0.08 * liveLevel + 0.02 * breath);
-      final Paint ripplePaint = Paint()
+      final double dynamicRadius =
+          baseRadius + size.width * (0.025 + 0.055 * liveLevel + 0.015 * breath);
+      final Paint levelRing = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.4
         ..color = palette.recordCrimson.withValues(
-          alpha: (0.28 + 0.45 * liveLevel).clamp(0.0, 0.8),
+          alpha: (0.28 + 0.52 * liveLevel).clamp(0.0, 0.85),
         );
-      canvas.drawCircle(center, pulseRadius, ripplePaint);
+      canvas.drawCircle(center, dynamicRadius, levelRing);
     }
-
-    // Signature thin luminous Liquid Gold ring (mirrors the logo's halo)
-    final double ringRadius =
-        baseRadius + size.width * (0.018 * breath + (isRecording ? 0.03 * liveLevel : 0.0));
-    final Rect ringRect = Rect.fromCircle(center: center, radius: ringRadius);
-    final Paint ringPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = isRecording ? 1.8 : 1.35
-      ..shader = SweepGradient(
-        startAngle: -math.pi * 0.75,
-        endAngle: math.pi * 1.25,
-        colors: <Color>[
-          palette.goldDeep.withValues(alpha: 0.16),
-          palette.goldBright.withValues(
-            alpha: isRecording ? 0.92 : (0.58 + 0.25 * breath),
-          ),
-          palette.goldMid.withValues(alpha: 0.48),
-          palette.goldDeep.withValues(alpha: 0.16),
-        ],
-        stops: const <double>[0.0, 0.32, 0.68, 1.0],
-      ).createShader(ringRect);
-
-    canvas.drawCircle(center, ringRadius, ringPaint);
   }
 
   @override
-  bool shouldRepaint(covariant _GoldenHaloRingPainter oldDelegate) {
+  bool shouldRepaint(covariant _CalibratedMicRingPainter oldDelegate) {
     return oldDelegate.palette != palette ||
         oldDelegate.isRecording != isRecording ||
-        (oldDelegate.breath - breath).abs() > 0.005 ||
-        (oldDelegate.liveLevel - liveLevel).abs() > 0.005;
+        (oldDelegate.breath - breath).abs() > 0.01 ||
+        (oldDelegate.liveLevel - liveLevel).abs() > 0.01;
   }
 }
 
-/// Five symmetrical rounded Liquid Gold equalizer bars echoing the emblem's
-/// left and right acoustic wings.
-class _SymmetricalLogoBars extends StatelessWidget {
-  const _SymmetricalLogoBars({
+/// Five restrained matte brass level bars flanking the mic medallion.
+class _CalibratedLevelBars extends StatelessWidget {
+  const _CalibratedLevelBars({
     required this.palette,
     required this.mirrored,
     required this.breath,
@@ -288,9 +271,9 @@ class _SymmetricalLogoBars extends StatelessWidget {
 
   static const List<double> _baseProfile = <double>[
     0.26,
-    0.48,
-    0.96,
-    0.66,
+    0.50,
+    0.92,
+    0.64,
     0.34,
   ];
 
@@ -314,7 +297,7 @@ class _SymmetricalLogoBars extends StatelessWidget {
         children: <Widget>[
           for (int i = 0; i < profile.length; i++)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2.6),
+              padding: const EdgeInsets.symmetric(horizontal: 2.5),
               child: _buildBar(i, profile[i]),
             ),
         ],
@@ -323,27 +306,21 @@ class _SymmetricalLogoBars extends StatelessWidget {
   }
 
   Widget _buildBar(int index, double weight) {
-    final double phase = math.sin((breath * math.pi) + index * 0.7).abs();
+    final double phase = math.sin((breath * math.pi) + index * 0.65).abs();
     final double factor = isRecording
-        ? (0.28 + 0.72 * (liveLevel * 0.82 + phase * 0.18))
-        : (0.44 + 0.14 * phase);
+        ? (0.24 + 0.76 * (liveLevel * 0.85 + phase * 0.15))
+        : 0.42;
     final double barHeight =
-        (maxHeight * weight * factor).clamp(8.0, maxHeight);
+        (maxHeight * weight * factor).clamp(6.0, maxHeight);
 
     return Container(
-      width: 4.2,
+      width: 3.0,
       height: barHeight,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(999),
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: <Color>[
-            palette.goldBright,
-            palette.goldMid,
-            palette.goldDeep,
-          ],
-        ),
+        borderRadius: BorderRadius.circular(2),
+        color: isRecording
+            ? palette.recordCrimson.withValues(alpha: 0.82)
+            : palette.goldMid.withValues(alpha: palette.isDark ? 0.65 : 0.78),
       ),
     );
   }

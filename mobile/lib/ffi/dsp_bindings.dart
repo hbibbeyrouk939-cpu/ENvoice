@@ -324,6 +324,15 @@ external int _atelierDspGetMeters(
   ffi.Pointer<NativeAtelierDspMeters> outMeters,
 );
 
+@ffi.Native<ffi.Float Function(ffi.Pointer<AtelierDspHandle>)>(
+  symbol: 'atelier_dsp_get_integrated_lufs',
+  assetId: _kDspAssetId,
+  isLeaf: true,
+)
+external double _atelierDspGetIntegratedLufs(
+  ffi.Pointer<AtelierDspHandle> handle,
+);
+
 @ffi.Native<
     ffi.Int32 Function(
       ffi.Pointer<Utf8>,
@@ -451,13 +460,13 @@ external void _atelierPlayerUnload();
 /// Immutable Dart representation of all manual 8-stage studio DSP parameters.
 final class AtelierDspParameters {
   const AtelierDspParameters({
-    this.stylePreset = AtelierStylePreset.standard,
+    this.stylePreset = AtelierStylePreset.natural,
     this.bassDb = 0.0,
     this.midsDb = 0.0,
     this.trebleDb = 0.0,
-    this.warmthAmount = 0.05,
-    this.deesserAmount = 0.35,
-    this.boostLevel = 5.0,
+    this.warmthAmount = 0.0,
+    this.deesserAmount = 0.0,
+    this.boostLevel = 0.0,
     this.noiseReduction = 0.0,
     this.reverbSpace = AtelierReverbSpace.off,
     this.reverbMix = 0.0,
@@ -1034,6 +1043,11 @@ final class AtelierDspEngine {
       throw StateError('atelier_dsp_get_meters failed with code $rc');
     }
     return AtelierDspMeterSnapshot.fromNative(_metersPtr.ref);
+  }
+
+  double readIntegratedLufs() {
+    _ensureNotDisposed();
+    return _atelierDspGetIntegratedLufs(_handle);
   }
 
   void dispose() {

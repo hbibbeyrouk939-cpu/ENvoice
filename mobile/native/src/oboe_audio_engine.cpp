@@ -38,8 +38,8 @@ constexpr int32_t kPresetUnprocessed = 9;
 constexpr int32_t kPresetVoicePerformance = 10;
 
 // 65,536 mono floats (~1.36 s @ 48 kHz) for capture, 65,536 stereo floats (~0.68 s @ 48 kHz) for playback
-constexpr size_t kRecordRingCapacity = 65536;
-constexpr size_t kPlayRingCapacity = 65536;
+constexpr size_t kRecordRingCapacity = 262144;
+constexpr size_t kPlayRingCapacity = 262144;
 
 std::vector<int32_t> sanitizePresetCascade(const int32_t* raw, int32_t len) noexcept {
   std::vector<int32_t> out;
@@ -61,9 +61,9 @@ std::vector<int32_t> sanitizePresetCascade(const int32_t* raw, int32_t len) noex
   }
   if (out.empty()) {
     out.push_back(kPresetUnprocessed);
-    out.push_back(kPresetVoiceRecognition);
     out.push_back(kPresetVoicePerformance);
     out.push_back(kPresetGeneric);
+    out.push_back(kPresetVoiceRecognition);
   }
   return out;
 }
@@ -132,21 +132,30 @@ class StudioRecorderEngine
     stream_error_restart_requested_.store(false, std::memory_order_relaxed);
 
     ring_.reset();
-    watchdog_.configure(sample_rate_, 400.0, -90.0);
+    stop_requested_.store(false, std::memory_order_release);
 
+    // Open hardware input stream FIRST (paused) so we lock the WAV header to the
+    // EXACT hardware sample rate negotiated by AAudio/Oboe (zero pitch/speed drift).
+    const int32_t open_rc = openInputStreamForCurrentPreset(/*start_immediately=*/false);
+    if (open_rc != 0) {
+      last_error_.store(open_rc, std::memory_order_release);
+      return open_rc;
+    }
+
+    watchdog_.configure(sample_rate_, 450.0, -92.0);
     const int32_t wav_rc = writer_.open(output_wav_path, sample_rate_, 1, ATELIER_WAV_FLOAT32);
     if (wav_rc != 0) {
+      closeInputStream();
       last_error_.store(-20 + wav_rc, std::memory_order_release);
       return -20 + wav_rc;
     }
 
-    stop_requested_.store(false, std::memory_order_release);
-
-    const int32_t open_rc = openInputStreamForCurrentPreset();
-    if (open_rc != 0) {
+    const int32_t start_rc = startOpenedInputStreamLocked();
+    if (start_rc != 0) {
+      closeInputStream();
       writer_.abortAndCleanup();
-      last_error_.store(open_rc, std::memory_order_release);
-      return open_rc;
+      last_error_.store(start_rc, std::memory_order_release);
+      return start_rc;
     }
 
     is_recording_.store(true, std::memory_order_release);
@@ -238,7 +247,7 @@ class StudioRecorderEngine
 #endif
 
  private:
-  int32_t openInputStreamForCurrentPreset() noexcept {
+  int32_t openInputStreamForCurrentPreset(bool start_immediately = true) noexcept {
     while (cascade_index_ < preset_cascade_.size()) {
       const int32_t preset = preset_cascade_[cascade_index_];
       active_preset_.store(preset, std::memory_order_release);
@@ -253,7 +262,7 @@ class StudioRecorderEngine
           ->setFormatConversionAllowed(true)
           ->setChannelCount(oboe::ChannelCount::Mono)
           ->setSampleRate(sample_rate_)
-          ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
+          ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Best)
           ->setInputPreset(toOboeInputPreset(preset))
           ->setDataCallback(this)
           ->setErrorCallback(this);
@@ -271,6 +280,14 @@ class StudioRecorderEngine
 
       if (res == oboe::Result::OK && next_stream) {
         next_stream->setDelayBeforeCloseMillis(20);
+        const int32_t negotiated_sr = next_stream->getSampleRate();
+        if (negotiated_sr >= 8000 && negotiated_sr <= 96000) {
+          sample_rate_ = negotiated_sr;
+        }
+        if (!start_immediately) {
+          input_stream_ = std::move(next_stream);
+          return 0;
+        }
         const oboe::Result start_res = next_stream->requestStart();
         if (start_res == oboe::Result::OK) {
           input_stream_ = std::move(next_stream);
@@ -281,11 +298,30 @@ class StudioRecorderEngine
       ++cascade_index_;
       fallback_count_.fetch_add(1, std::memory_order_relaxed);
 #else
-      startHostSimCaptureLocked(preset);
+      if (start_immediately) {
+        startHostSimCaptureLocked(preset);
+      }
       return 0;
 #endif
     }
     return -30;
+  }
+
+  int32_t startOpenedInputStreamLocked() noexcept {
+#if defined(ATELIER_HAS_OBOE)
+    if (!input_stream_) {
+      return -31;
+    }
+    const oboe::Result start_res = input_stream_->requestStart();
+    if (start_res != oboe::Result::OK) {
+      return -32;
+    }
+    return 0;
+#else
+    const int32_t preset = active_preset_.load(std::memory_order_relaxed);
+    startHostSimCaptureLocked(preset);
+    return 0;
+#endif
   }
 
   void closeInputStream() noexcept {
@@ -758,14 +794,14 @@ class StudioPlayerEngine
     oboe::AudioStreamBuilder builder;
     builder.setDirection(oboe::Direction::Output)
         ->setUsage(oboe::Usage::Media)
-        ->setContentType(oboe::ContentType::Speech)
+        ->setContentType(oboe::ContentType::Music)
         ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
         ->setSharingMode(oboe::SharingMode::Shared)
         ->setFormat(oboe::AudioFormat::Float)
         ->setFormatConversionAllowed(true)
         ->setChannelCount(oboe::ChannelCount::Stereo)
         ->setSampleRate(wav_info_.sample_rate)
-        ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
+        ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Best)
         ->setDataCallback(this)
         ->setErrorCallback(this);
 

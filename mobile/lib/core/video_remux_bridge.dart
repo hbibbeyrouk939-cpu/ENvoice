@@ -121,7 +121,7 @@ final class VideoRemuxReport {
       audioCodec: (raw['audioCodec'] as String?) ?? 'AAC-LC',
       audioSampleRate: (raw['audioSampleRate'] as int?) ?? 48000,
       audioChannels: (raw['audioChannels'] as int?) ?? 2,
-      audioBitrateKbps: (raw['audioBitrateKbps'] as int?) ?? 256,
+      audioBitrateKbps: (raw['audioBitrateKbps'] as int?) ?? 320,
       videoPacketsWritten: (raw['videoPacketsWritten'] as int?) ?? 0,
       audioPacketsWritten: (raw['audioPacketsWritten'] as int?) ?? 0,
       outputSizeBytes: (raw['outputSizeBytes'] as int?) ?? 0,
@@ -185,7 +185,7 @@ final class VideoRemuxBridge {
     required String sourceVideoPath,
     required String masteredWavPath,
     required String outputMp4Path,
-    int audioBitrateKbps = 256,
+    int audioBitrateKbps = 320,
     bool trimAudioToVideo = false,
   }) async {
     final Map<Object?, Object?>? raw =

@@ -6,11 +6,13 @@ import 'package:flutter/services.dart';
 import '../core/studio_audio_controller.dart';
 import '../ffi/dsp_bindings.dart';
 import '../theme/atelier_theme.dart';
+import '../theme/editorial_assets.dart';
+import 'editorial_components.dart';
 import 'gold_chrome.dart';
 import 'studio_gold_slider.dart';
 
 enum _DeckSection {
-  style('Style', Icons.auto_awesome_rounded),
+  style('Style', Icons.auto_awesome_outlined),
   tone('Tone', Icons.tune_rounded),
   dynamics('Dynamics', Icons.bolt_rounded),
   space('Space', Icons.spatial_audio_off_rounded);
@@ -21,11 +23,11 @@ enum _DeckSection {
   final IconData icon;
 }
 
-/// Tactile lower editing deck for Atelier Voice (Phase 4.3).
-///
-/// Organizes all 8 real-time C++20 DSP stages into 4 thumb-friendly velvet tabs
-/// (`Style`, `Tone`, `Dynamics`, `Space`) so the Acoustic Stage remains
-/// anchored above without tedious scrolling through stacked cards.
+/// Editorial 4-tab studio processing rack covering Screens 2–5:
+///   - Screen 2: Signature Vocal Curves (6 presets)
+///   - Screen 3: Smart Tone EQ, Analog Warmth & 6.8 kHz Split-Band De-Esser
+///   - Screen 4: Optical Maximizer & 8-Band Spectral Noise Reduction
+///   - Screen 5: Dattorro Studio Reverb & Cinematic Ducking Echo
 class StudioEditingDeck extends StatefulWidget {
   const StudioEditingDeck({
     required this.controller,
@@ -84,7 +86,7 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
         _buildSectionTabBar(pal, params),
         const SizedBox(height: 12),
         AnimatedSwitcher(
-          duration: const Duration(milliseconds: 200),
+          duration: const Duration(milliseconds: 180),
           switchInCurve: Curves.easeOutCubic,
           switchOutCurve: Curves.easeInCubic,
           child: KeyedSubtree(
@@ -108,21 +110,22 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
     bool editable,
   ) {
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
       children: <Widget>[
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
-                'STUDIO RACK • 8-STAGE C++20 DSP',
-                style: AtelierTypography.sectionKicker(pal),
+                'Processing Rack',
+                style: AtelierTypography.editorialHeadline(pal, size: 17),
               ),
               const SizedBox(height: 2),
               Text(
                 params.bypassAll
-                    ? 'Bypass Active (Listening to Raw Dry Audio)'
-                    : 'Double-tap any fader to snap back to default',
-                style: TextStyle(fontSize: 11, color: pal.textMuted),
+                    ? 'Dry bypass active — monitoring unprocessed source'
+                    : 'Double-tap any fader to snap back to neutral',
+                style: AtelierTypography.bodyMuted(pal, size: 11.5),
               ),
             ],
           ),
@@ -131,15 +134,19 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
           TextButton.icon(
             onPressed: _resetAll,
             style: TextButton.styleFrom(
-              foregroundColor: pal.goldMid,
+              foregroundColor: pal.crimsonAccent,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               minimumSize: Size.zero,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             icon: const Icon(Icons.restart_alt_rounded, size: 16),
-            label: const Text(
+            label: Text(
               'Reset',
-              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: pal.isDark ? pal.goldBright : pal.crimsonAccent,
+              ),
             ),
           ),
       ],
@@ -154,8 +161,8 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: pal.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: pal.goldHairline),
+        borderRadius: BorderRadius.circular(AtelierRadius.control),
+        border: Border.all(color: pal.borderSubtle),
       ),
       child: Row(
         children: <Widget>[
@@ -166,7 +173,7 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
                 selected: _activeSection == sec,
                 hasActiveBadge: switch (sec) {
                   _DeckSection.style =>
-                    params.stylePreset != AtelierStylePreset.standard,
+                    params.stylePreset != AtelierStylePreset.natural,
                   _DeckSection.tone => _isToneModified(params),
                   _DeckSection.dynamics => _isDynamicsModified(params),
                   _DeckSection.space => _isSpaceActive(params),
@@ -185,7 +192,7 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
   }
 
   // ===========================================================================
-  // Tab 1: 6 Signature Voiceover Styles (Stage 3)
+  // Screen 2: Signature Vocal Curves (Stage 3 — 6 Voicings)
   // ===========================================================================
 
   Widget _buildStyleSection(
@@ -198,20 +205,17 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: <Widget>[
-              Text(
-                'Signature Vocal Curves',
-                style: AtelierTypography.cardTitle(pal),
-              ),
-              Text(
-                params.stylePreset.displayName.toUpperCase(),
-                style: AtelierTypography.sectionKicker(pal),
-              ),
-            ],
+          EditorialSectionHeader(
+            title: 'Signature Vocal Curves',
+            subtitle: 'Six studio voicings calibrated for speech clarity',
+            trailing: EditorialStateBadge(
+              label: params.stylePreset.displayName,
+              tone: params.stylePreset == AtelierStylePreset.natural
+                  ? EditorialBadgeTone.neutral
+                  : EditorialBadgeTone.active,
+            ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
           LayoutBuilder(
             builder: (BuildContext _, BoxConstraints constraints) {
               const double gap = 10.0;
@@ -246,7 +250,7 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
   }
 
   // ===========================================================================
-  // Tab 2: Smart 3-Band Tone EQ + Sub-Harmonic Warmth + 6.8 kHz De-Esser
+  // Screen 3: Smart 3-Band Tone EQ + Analog Warmth + 6.8 kHz Split-Band De-Esser
   // ===========================================================================
 
   Widget _buildToneSection(
@@ -255,22 +259,26 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
     bool editable,
   ) {
     final String midsHint = params.midsDb < -0.1
-        ? '310 Hz Mud Cut'
-        : (params.midsDb > 0.1 ? '1.2 kHz Vocal Body' : '-310 Hz / +1.2 kHz');
+        ? '310 Hz boxiness cut'
+        : (params.midsDb > 0.1 ? '1.35 kHz vocal body' : '-310 Hz / +1.35 kHz');
 
     return VelvetCard(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(
-            'Smart Tone EQ & Broadcast Polish',
-            style: AtelierTypography.cardTitle(pal),
+          EditorialSectionHeader(
+            title: 'Tone & Broadcast Polish',
+            subtitle: '3-band studio EQ, analog warmth, and split-band de-esser',
+            asset: EditorialAsset.toneEqConsole,
+            activeAccent: _isToneModified(params),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
+          Divider(height: 1, color: pal.borderSubtle),
+          const SizedBox(height: 6),
           StudioGoldSlider(
             label: 'Bass',
-            subtitle: '115 Hz Warm Bell',
+            subtitle: '115 Hz warm bell',
             valueText: _fmtDb(params.bassDb),
             value: params.bassDb,
             min: -6.0,
@@ -296,7 +304,7 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
           ),
           StudioGoldSlider(
             label: 'Treble',
-            subtitle: '4 kHz Presence + 11 kHz Air',
+            subtitle: '3.8 kHz presence & 10.5 kHz air',
             valueText: _fmtDb(params.trebleDb),
             value: params.trebleDb,
             min: -6.0,
@@ -307,10 +315,10 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
             onChanged: (double v) =>
                 widget.controller.updateParams(params.copyWith(trebleDb: v)),
           ),
-          Divider(height: 18, color: pal.goldHairline),
+          Divider(height: 20, color: pal.borderSubtle),
           StudioGoldSlider(
             label: 'Warmth',
-            subtitle: '60–220 Hz Even Harmonics',
+            subtitle: '60–260 Hz even harmonics',
             valueText: '${(params.warmthAmount * 100).round()}%',
             value: params.warmthAmount,
             min: 0.0,
@@ -322,7 +330,7 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
           ),
           StudioGoldSlider(
             label: 'De-Esser',
-            subtitle: '6.8 kHz Split-Band (Preserves Air)',
+            subtitle: '6.8 kHz split-band (preserves air)',
             valueText: '${(params.deesserAmount * 100).round()}%',
             value: params.deesserAmount,
             min: 0.0,
@@ -338,7 +346,7 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
   }
 
   // ===========================================================================
-  // Tab 3: Boost Optical Maximizer & 4-Tier Manual Noise Reduction
+  // Screen 4: Optical Maximizer & 8-Band Spectral Noise Reduction
   // ===========================================================================
 
   Widget _buildDynamicsSection(
@@ -348,6 +356,7 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
   ) {
     final String nrTierLabel = _noiseTierLabel(params.noiseReduction);
     final String nrTierDetail = _noiseTierDetail(params.noiseReduction);
+    final bool nrActive = params.noiseReduction > 0.005;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -357,23 +366,20 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: <Widget>[
-                  Text(
-                    'Optical Maximizer & Limiter',
-                    style: AtelierTypography.cardTitle(pal),
-                  ),
-                  Text(
-                    '-1.0 dBTP',
-                    style: AtelierTypography.sectionKicker(pal),
-                  ),
-                ],
+              EditorialSectionHeader(
+                title: 'Optical Maximizer',
+                subtitle: 'LA-2A leveling, transparent soft clip & 4× limiter',
+                asset: EditorialAsset.dynamicsTubeComp,
+                activeAccent: params.boostLevel > 0.1,
+                trailing: const EditorialStateBadge(
+                  label: '-1.0 dBTP',
+                  tone: EditorialBadgeTone.neutral,
+                ),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 10),
               StudioGoldSlider(
                 label: 'Boost',
-                subtitle: 'Optical Comp + Soft Clip + 4× Limiter',
+                subtitle: '0.0 keeps original uncompressed dynamics',
                 valueText: params.boostLevel.toStringAsFixed(1),
                 value: params.boostLevel,
                 min: 0.0,
@@ -389,26 +395,19 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
         const SizedBox(height: 12),
         VelvetCard(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+          highlighted: nrActive,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: <Widget>[
-                  Text(
-                    'Manual Noise Reduction',
-                    style: AtelierTypography.cardTitle(pal),
-                  ),
-                  Text(
-                    nrTierLabel,
-                    style: AtelierTypography.sectionKicker(pal),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                nrTierDetail,
-                style: TextStyle(fontSize: 11, color: pal.textSecondary),
+              EditorialSectionHeader(
+                title: 'Spectral Noise Reduction',
+                subtitle: nrTierDetail,
+                trailing: EditorialStateBadge(
+                  label: nrTierLabel,
+                  tone: nrActive
+                      ? EditorialBadgeTone.active
+                      : EditorialBadgeTone.neutral,
+                ),
               ),
               const SizedBox(height: 12),
               Wrap(
@@ -450,7 +449,7 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
               const SizedBox(height: 8),
               StudioGoldSlider(
                 label: 'Amount',
-                subtitle: '>4.5 kHz Consonant Guard Active',
+                subtitle: '8-band Wiener + mouth-click & consonant guard',
                 valueText: '${(params.noiseReduction * 100).round()}%',
                 value: params.noiseReduction,
                 min: 0.0,
@@ -487,7 +486,7 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
   }
 
   // ===========================================================================
-  // Tab 4: Two Independent Parallel Buses — Studio Reverb & Ducking Echo
+  // Screen 5: Studio Reverb (Dattorro) & Cinematic Ducking Echo
   // ===========================================================================
 
   Widget _buildSpaceSection(
@@ -500,30 +499,23 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        // Bus 7A: Studio Reverb (Dattorro Diffused Tank)
         VelvetCard(
           highlighted: reverbActive,
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: <Widget>[
-                  Text(
-                    'Studio Reverb (Dattorro)',
-                    style: AtelierTypography.cardTitle(pal),
-                  ),
-                  Text(
-                    _reverbSpecBadge(params.reverbSpace),
-                    style: AtelierTypography.sectionKicker(pal),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Diffused Figure-of-Eight Tank • Independent Parallel Bus 7A',
-                style: TextStyle(fontSize: 11, color: pal.textSecondary),
+              EditorialSectionHeader(
+                title: 'Studio Reverb',
+                subtitle: 'Dattorro diffused figure-of-eight acoustic chamber',
+                asset: EditorialAsset.spaceAcousticHall,
+                activeAccent: reverbActive,
+                trailing: EditorialStateBadge(
+                  label: _reverbSpecBadge(params.reverbSpace),
+                  tone: reverbActive
+                      ? EditorialBadgeTone.active
+                      : EditorialBadgeTone.neutral,
+                ),
               ),
               const SizedBox(height: 12),
               Wrap(
@@ -555,7 +547,7 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
                 const SizedBox(height: 8),
                 StudioGoldSlider(
                   label: 'Reverb Mix',
-                  subtitle: 'Stereo Wet Return',
+                  subtitle: 'Stereo wet return',
                   valueText: '${(params.reverbMix * 100).round()}%',
                   value: params.reverbMix,
                   min: 0.0,
@@ -567,7 +559,7 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
                 ),
                 StudioGoldSlider(
                   label: 'Decay',
-                  subtitle: 'RT60 Tail Length',
+                  subtitle: 'RT60 tail length',
                   valueText: '${(params.reverbDecay * 100).round()}%',
                   value: params.reverbDecay,
                   min: 0.0,
@@ -582,7 +574,6 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
           ),
         ),
         const SizedBox(height: 12),
-        // Bus 7B: Cinematic Ducking Echo
         VelvetCard(
           highlighted: params.echoEnabled,
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -597,15 +588,15 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
                       children: <Widget>[
                         Text(
                           'Cinematic Ducking Echo',
-                          style: AtelierTypography.cardTitle(pal),
+                          style: AtelierTypography.editorialHeadline(
+                            pal,
+                            size: 15.5,
+                          ),
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '300 Hz–3.2 kHz Band-Pass • 150 Hz Voice Sidechain',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: pal.textSecondary,
-                          ),
+                          '300 Hz–3.2 kHz band-pass with 150 Hz voice sidechain',
+                          style: AtelierTypography.bodyMuted(pal, size: 11.5),
                         ),
                       ],
                     ),
@@ -627,7 +618,7 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
                 const SizedBox(height: 6),
                 StudioGoldSlider(
                   label: 'Delay Time',
-                  subtitle: 'Stereo Ping-Pong',
+                  subtitle: 'Stereo ping-pong',
                   valueText: '${params.echoTimeMs.round()} ms',
                   value: params.echoTimeMs,
                   min: 280.0,
@@ -639,7 +630,7 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
                 ),
                 StudioGoldSlider(
                   label: 'Feedback',
-                  subtitle: 'Tape-Saturated Repeats',
+                  subtitle: 'Tape-saturated repeats',
                   valueText: '${(params.echoFeedback * 100).round()}%',
                   value: params.echoFeedback,
                   min: 0.0,
@@ -651,7 +642,7 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
                 ),
                 StudioGoldSlider(
                   label: 'Ducking',
-                  subtitle: 'Suppresses Echo While Speaking',
+                  subtitle: 'Suppresses echo while speaking',
                   valueText: '${(params.echoDuckingDepth * 100).round()}%',
                   value: params.echoDuckingDepth,
                   min: 0.0,
@@ -663,7 +654,7 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
                 ),
                 StudioGoldSlider(
                   label: 'Echo Mix',
-                  subtitle: 'Blooms Cleanly in Pauses',
+                  subtitle: 'Blooms cleanly in pauses',
                   valueText: '${(params.echoMix * 100).round()}%',
                   value: params.echoMix,
                   min: 0.0,
@@ -688,35 +679,35 @@ class _StudioEditingDeckState extends State<StudioEditingDeck> {
 
   static String _noiseTierLabel(double amount) {
     if (amount <= 0.005) {
-      return 'OFF • 0 MS';
+      return 'Off';
     }
     if (amount <= 0.33) {
-      return 'GENTLE • -10 dB';
+      return 'Gentle -12 dB';
     }
     if (amount <= 0.66) {
-      return 'MEDIUM • -18 dB';
+      return 'Medium -20 dB';
     }
-    return 'STRONG • -28 dB';
+    return 'Strong -30 dB';
   }
 
   static String _noiseTierDetail(double amount) {
     if (amount <= 0.005) {
-      return 'Full bypass for quiet rooms (zero latency).';
+      return 'Bypassed for quiet booths (zero latency).';
     }
     if (amount <= 0.33) {
-      return 'Light room hiss cleanup; preserves natural breath & ambiance.';
+      return '8-band spectral clean and gentle mouth-click guard.';
     }
     if (amount <= 0.66) {
-      return 'Noise suppression + gentle -48 dBFS expander on pauses.';
+      return '8-band Wiener clean, de-click, and smooth pause expander.';
     }
-    return 'Deep fan/AC reduction + -42 dBFS 3.5:1 pause gate.';
+    return 'Deep fan/AC removal, strong de-click, and 3.2:1 pause gate.';
   }
 
   static String _reverbSpecBadge(AtelierReverbSpace space) => switch (space) {
-        AtelierReverbSpace.off => 'BYPASSED',
-        AtelierReverbSpace.room => '30 MS PRE-DELAY',
-        AtelierReverbSpace.hall => '38 MS PRE-DELAY',
-        AtelierReverbSpace.cathedral => '45 MS PRE-DELAY',
+        AtelierReverbSpace.off => 'Off',
+        AtelierReverbSpace.room => '30 ms pre',
+        AtelierReverbSpace.hall => '38 ms pre',
+        AtelierReverbSpace.cathedral => '45 ms pre',
       };
 }
 
@@ -739,23 +730,14 @@ class _DeckTabButton extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AtelierRadius.chip),
         onTap: onTap,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
+          duration: const Duration(milliseconds: 150),
           padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
           decoration: BoxDecoration(
-            gradient: selected
-                ? LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: <Color>[p.crimsonAccent, p.stageHaloTop],
-                  )
-                : null,
-            borderRadius: BorderRadius.circular(12),
-            border: selected
-                ? Border.all(color: p.goldMid.withValues(alpha: 0.85))
-                : null,
+            color: selected ? p.crimsonAccent : Colors.transparent,
+            borderRadius: BorderRadius.circular(AtelierRadius.chip),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -766,9 +748,7 @@ class _DeckTabButton extends StatelessWidget {
                   Icon(
                     section.icon,
                     size: 18,
-                    color: selected
-                        ? (p.isDark ? p.goldBright : const Color(0xFFFFFFFF))
-                        : p.textSecondary,
+                    color: selected ? p.onBurgundy : p.textSecondary,
                   ),
                   if (hasActiveBadge)
                     Positioned(
@@ -779,7 +759,7 @@ class _DeckTabButton extends StatelessWidget {
                         height: 6,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: p.goldBright,
+                          color: selected ? p.goldBright : p.goldMid,
                         ),
                       ),
                     ),
@@ -791,11 +771,9 @@ class _DeckTabButton extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                  color: selected
-                      ? (p.isDark ? p.goldBright : const Color(0xFFFFFFFF))
-                      : p.textSecondary,
+                  fontSize: 11.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                  color: selected ? p.onBurgundy : p.textSecondary,
                 ),
               ),
             ],
@@ -829,34 +807,22 @@ class _StylePresetTile extends StatelessWidget {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(AtelierRadius.control),
           onTap: enabled ? onTap : null,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 170),
-            padding: const EdgeInsets.all(12),
+            duration: const Duration(milliseconds: 150),
+            padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
             decoration: BoxDecoration(
-              gradient: selected
-                  ? LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: <Color>[p.crimsonAccent, p.stageHaloTop],
-                    )
-                  : null,
-              color: selected ? null : p.surfaceElevated,
-              borderRadius: BorderRadius.circular(16),
+              color: selected ? p.crimsonAccent : p.surfaceElevated,
+              borderRadius: BorderRadius.circular(AtelierRadius.control),
               border: Border.all(
-                color: selected ? p.goldMid : p.goldHairline,
-                width: selected ? 1.3 : 1.0,
+                color: selected
+                    ? (p.isDark
+                        ? p.goldMid.withValues(alpha: 0.72)
+                        : p.crimsonAccent)
+                    : p.borderSubtle,
+                width: 1.0,
               ),
-              boxShadow: selected && p.isDark
-                  ? <BoxShadow>[
-                      BoxShadow(
-                        color: p.goldMid.withValues(alpha: 0.16),
-                        blurRadius: 12,
-                        spreadRadius: -2,
-                      ),
-                    ]
-                  : null,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -866,9 +832,7 @@ class _StylePresetTile extends StatelessWidget {
                     Icon(
                       icon,
                       size: 16,
-                      color: selected
-                          ? (p.isDark ? p.goldBright : const Color(0xFFFFFFFF))
-                          : p.goldMid,
+                      color: selected ? p.goldBright : p.goldText,
                     ),
                     const SizedBox(width: 6),
                     Expanded(
@@ -877,16 +841,21 @@ class _StylePresetTile extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800,
-                          color: selected
-                              ? (p.isDark
-                                  ? p.goldBright
-                                  : const Color(0xFFFFFFFF))
-                              : p.textPrimary,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: selected ? p.onBurgundy : p.textPrimary,
                         ),
                       ),
                     ),
+                    if (selected)
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: p.goldBright,
+                        ),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 5),
@@ -895,12 +864,10 @@ class _StylePresetTile extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 10.5,
+                    fontSize: 11,
                     color: selected
-                        ? (p.isDark
-                            ? p.textPrimary.withValues(alpha: 0.85)
-                            : const Color(0xE6FFFFFF))
-                        : p.textMuted,
+                        ? p.onBurgundy.withValues(alpha: 0.82)
+                        : p.textSecondary,
                   ),
                 ),
               ],
@@ -915,27 +882,27 @@ class _StylePresetTile extends StatelessWidget {
       switch (preset) {
         AtelierStylePreset.standard => (
             Icons.mic_external_on_rounded,
-            'Balanced Broadcast',
+            'Balanced broadcast',
           ),
         AtelierStylePreset.natural => (
             Icons.spa_outlined,
-            'Transparent Documentary',
+            'Transparent source',
           ),
         AtelierStylePreset.thump => (
             Icons.graphic_eq_rounded,
-            'Punchy Chest +3.5 dB',
+            'Punchy chest +4.0 dB',
           ),
         AtelierStylePreset.amped => (
             Icons.flash_on_rounded,
-            'Crisp High-Energy Air',
+            'Crisp high-energy air',
           ),
         AtelierStylePreset.lyric => (
             Icons.record_voice_over_rounded,
-            'Clear Articulation',
+            'Clear articulation',
           ),
         AtelierStylePreset.deep => (
             Icons.nights_stay_rounded,
-            'Cinematic Bass +4 dB',
+            'Cinematic bass +4.8 dB',
           ),
       };
 }

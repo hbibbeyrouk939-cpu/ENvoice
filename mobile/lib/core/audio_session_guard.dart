@@ -136,7 +136,7 @@ final class AudioSessionGuard {
   static const AudioSessionConfiguration _studioMediaConfig =
       AudioSessionConfiguration(
     androidAudioAttributes: AndroidAudioAttributes(
-      contentType: AndroidAudioContentType.speech,
+      contentType: AndroidAudioContentType.music,
       usage: AndroidAudioUsage.media,
     ),
     androidAudioFocusGainType: AndroidAudioFocusGainType.gain,
