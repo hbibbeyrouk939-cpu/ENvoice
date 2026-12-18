@@ -6,240 +6,263 @@ import 'package:flutter/services.dart';
 import '../core/studio_audio_controller.dart';
 import '../ffi/dsp_bindings.dart';
 import '../theme/atelier_theme.dart';
-import '../theme/editorial_assets.dart';
 import 'editorial_components.dart';
 import 'gold_chrome.dart';
 import 'golden_mic_button.dart';
 import 'reflective_waveform.dart';
 
-/// Primary Vocal Recording & Auditioning Stage (Screen 1).
-///
-/// Designed in the VELVET EDITORIAL / VELVET NOIR language:
-///   - Atmospheric studio condenser header card framing the recording stage.
-///   - Distinctive matte oxblood & champagne brass microphone centerpiece.
-///   - Strict 30 Hz telemetry isolation (`RepaintBoundary` + `ValueListenableBuilder`)
-///     and fixed-height meter bar so scrolling never jitters during playback.
+/// Tab 1 — CAPTURE (Dark Engineering Studio):
+///   - 70% upper canvas dedicated to large tabular timer, crisp real-time 48 kHz
+///     oscilloscope waveform, and isolated 30Hz dBFS/RMS/Headroom meter bar.
+///   - 30% clean bottom dock with Import (Audio/Video), central morphing Record
+///     trigger, and `48 kHz · 32-bit` capture badge.
 class AcousticStagePanel extends StatelessWidget {
   const AcousticStagePanel({
     required this.controller,
+    this.onNavigateToStudio,
+    this.onOpenDiagnostics,
     super.key,
   });
 
   final StudioAudioController controller;
+  final VoidCallback? onNavigateToStudio;
+  final VoidCallback? onOpenDiagnostics;
+
+  Future<void> _handleImport() async {
+    await HapticFeedback.lightImpact();
+    final bool ok = await controller.pickAndImportMedia();
+    if (ok) {
+      onNavigateToStudio?.call();
+    }
+  }
+
+  Future<void> _handleRecordToggle() async {
+    if (controller.isRecording) {
+      await controller.stopRecording();
+      if (controller.isLoaded) {
+        onNavigateToStudio?.call();
+      }
+    } else {
+      await controller.startRecording();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final AtelierPalette p = context.atelier;
-    final AtelierDspParameters params = controller.params;
     final bool isRecording = controller.isRecording;
     final bool isLoaded = controller.isLoaded;
-    final bool showHeroMic = isRecording || !isLoaded;
 
-    return RepaintBoundary(
-      child: Container(
-        decoration: BoxDecoration(
-          color: p.surface,
-          borderRadius: BorderRadius.circular(AtelierRadius.stage),
-          border: Border.all(
-            color: isRecording
-                ? p.recordCrimson.withValues(alpha: 0.80)
-                : p.borderStrong,
-            width: isRecording ? 1.4 : 1.0,
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            _buildStagePhotoHeader(p, params, isRecording, isLoaded),
-            VelvetStageBackdrop(
-              glowIntensity:
-                  isRecording ? 0.60 : (controller.isPlaying ? 0.35 : 0.0),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          if (controller.lastError != null) ...<Widget>[
+            _CaptureErrorStrip(
+              message: controller.lastError!,
+              onDismiss: controller.clearError,
+            ),
+            const SizedBox(height: 10),
+          ],
+          // 70% Upper Acoustic Telemetry & Real-Time Waveform Canvas
+          Expanded(
+            flex: 7,
+            child: RepaintBoundary(
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                decoration: BoxDecoration(
+                  color: p.panel,
+                  borderRadius: BorderRadius.circular(AtelierRadius.stage),
+                  border: Border.all(
+                    color: isRecording
+                        ? p.recordRed.withValues(alpha: 0.75)
+                        : p.hairline,
+                    width: 1.0,
+                  ),
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    if (showHeroMic)
-                      _buildCaptureHero(p)
-                    else
-                      _buildLoadedPlaybackStage(p),
-                    if (controller.isBusy) ...<Widget>[
-                      const SizedBox(height: 12),
-                      _buildBusyStrip(p),
-                    ],
-                    const SizedBox(height: 14),
-                    _buildFixedHeightMeterStrip(p),
+                    _buildTopTelemetryBar(p, isRecording, isLoaded),
+                    const SizedBox(height: 12),
+                    _buildLargeTabularTimer(p, isRecording),
+                    const SizedBox(height: 12),
+                    Expanded(
+                      child: _buildLiveWaveformCanvas(p, isRecording),
+                    ),
+                    const SizedBox(height: 12),
+                    _buildLiveLevelMeterSection(p, isRecording),
                   ],
                 ),
               ),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Compact editorial photographic header showing the vocal condenser booth
-  /// alongside live status, track title, and instant DRY / WET A/B switch.
-  Widget _buildStagePhotoHeader(
-    AtelierPalette p,
-    AtelierDspParameters params,
-    bool isRecording,
-    bool isLoaded,
-  ) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-      decoration: BoxDecoration(
-        color: p.isDark ? const Color(0xFF1F1A1A) : p.surfaceElevated,
-        border: Border(
-          bottom: BorderSide(color: p.borderSubtle),
-        ),
-      ),
-      child: Row(
-        children: <Widget>[
-          EditorialFeatureThumbnail(
-            asset: EditorialAsset.stageCondenser,
-            width: 54,
-            height: 44,
-            radius: 8,
-            active: isRecording || controller.isPlaying,
           ),
-          const SizedBox(width: 12),
+          const SizedBox(height: 12),
+          // 30% Clean Tactile Capture Bottom Dock
           Expanded(
-            child: _buildHeaderMeta(p, isRecording, isLoaded),
-          ),
-          if (isLoaded && !isRecording) ...<Widget>[
-            const SizedBox(width: 8),
-            _AbBypassToggle(
-              bypassed: params.bypassAll,
-              onToggle: controller.toggleBypassAB,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHeaderMeta(
-    AtelierPalette p,
-    bool isRecording,
-    bool isLoaded,
-  ) {
-    if (isRecording) {
-      return ValueListenableBuilder<AtelierRecordStatusSnapshot>(
-        valueListenable: controller.liveRecordNotifier,
-        builder: (
-          BuildContext _,
-          AtelierRecordStatusSnapshot rs,
-          Widget? _,
-        ) {
-          return SizedBox(
-            height: 44,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: p.recordCrimson,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Flexible(
+            flex: 3,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: p.panel,
+                borderRadius: BorderRadius.circular(AtelierRadius.stage),
+                border: Border.all(color: p.hairline),
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  if (controller.isBusy) ...<Widget>[
+                    SizedBox(
+                      height: 18,
                       child: Text(
-                        'Recording · ${rs.presetLabel.toLowerCase()}',
+                        controller.busyMessage,
                         maxLines: 1,
-                        softWrap: false,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: p.recordCrimson,
+                          fontSize: 11.0,
+                          fontWeight: FontWeight.w600,
+                          color: p.cyan,
                         ),
                       ),
                     ),
+                    const SizedBox(height: 6),
                   ],
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  _fmtPreciseTime(rs.durationSec),
-                  maxLines: 1,
-                  softWrap: false,
-                  style: AtelierTypography.meterValue(p, size: 18),
-                ),
-              ],
-            ),
-          );
-        },
-      );
-    }
-
-    final String statusLabel = isLoaded
-        ? (controller.hasSourceVideo
-            ? 'MP4 lossless linked'
-            : '48 kHz studio track')
-        : '48 kHz Float32 capture';
-    final String title = controller.activeLabel ?? 'Vocal Recording Stage';
-    final Color dotColor = controller.isPlaying
-        ? p.safeEmerald
-        : (isLoaded ? p.goldMid : p.textMuted);
-
-    return SizedBox(
-      height: 44,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Container(
-                width: 6.5,
-                height: 6.5,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: dotColor,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  statusLabel,
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: p.goldText,
+                  Row(
+                    children: <Widget>[
+                      // Left: Import Audio / Video squircle button
+                      Expanded(
+                        child: _DockActionSquircle(
+                          icon: Icons.folder_open_rounded,
+                          title: 'Import',
+                          subtitle: 'Audio / Video',
+                          enabled: !controller.isBusy && !isRecording,
+                          onTap: () {
+                            unawaited(_handleImport());
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      // Center: Morphing Precision Record Button
+                      RepaintBoundary(
+                        child: ValueListenableBuilder<
+                            AtelierRecordStatusSnapshot>(
+                          valueListenable: controller.liveRecordNotifier,
+                          builder: (
+                            BuildContext _,
+                            AtelierRecordStatusSnapshot rs,
+                            Widget? _,
+                          ) {
+                            return GoldenMicButton(
+                              size: 74,
+                              isRecording: rs.isRecording,
+                              liveLevel: _dbfsToNorm(rs.inputPeakDbfs),
+                              onPressed: controller.isBusy
+                                  ? null
+                                  : () {
+                                      unawaited(_handleRecordToggle());
+                                    },
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      // Right: 48 kHz · 32-bit hardware badge
+                      Expanded(
+                        child: _DockSpecBadge(
+                          onTap: onOpenDiagnostics,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
+                ],
               ),
-            ],
-          ),
-          const SizedBox(height: 2),
-          Text(
-            title,
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.ellipsis,
-            style: isLoaded
-                ? AtelierTypography.cardTitle(p)
-                : AtelierTypography.editorialHeadline(p, size: 15.5),
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildCaptureHero(AtelierPalette p) {
-    if (controller.isRecording) {
-      return RepaintBoundary(
+  Widget _buildTopTelemetryBar(
+    AtelierPalette p,
+    bool isRecording,
+    bool isLoaded,
+  ) {
+    return SizedBox(
+      height: 28,
+      child: Row(
+        children: <Widget>[
+          ValueListenableBuilder<AtelierRecordStatusSnapshot>(
+            valueListenable: controller.liveRecordNotifier,
+            builder: (
+              BuildContext _,
+              AtelierRecordStatusSnapshot rs,
+              Widget? _,
+            ) {
+              final bool rec = rs.isRecording;
+              return EditorialStateBadge(
+                label: rec ? 'REC · ${rs.presetLabel}' : 'READY · OBOE 48K',
+                tone: rec
+                    ? EditorialBadgeTone.error
+                    : EditorialBadgeTone.active,
+                icon: rec
+                    ? Icons.fiber_manual_record_rounded
+                    : Icons.sensors_rounded,
+              );
+            },
+          ),
+          const Spacer(),
+          if (isLoaded && !isRecording && onNavigateToStudio != null)
+            Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(AtelierRadius.pill),
+                onTap: () {
+                  unawaited(HapticFeedback.selectionClick());
+                  onNavigateToStudio?.call();
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: p.tactile,
+                    borderRadius: BorderRadius.circular(AtelierRadius.pill),
+                    border: Border.all(color: p.hairlineStrong),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        'Open Studio',
+                        style: TextStyle(
+                          fontSize: 11.0,
+                          fontWeight: FontWeight.w700,
+                          color: p.cyan,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.arrow_forward_rounded,
+                        size: 13,
+                        color: p.cyan,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLargeTabularTimer(AtelierPalette p, bool isRecording) {
+    return RepaintBoundary(
+      child: SizedBox(
+        height: 52,
         child: ValueListenableBuilder<AtelierRecordStatusSnapshot>(
           valueListenable: controller.liveRecordNotifier,
           builder: (
@@ -247,353 +270,138 @@ class AcousticStagePanel extends StatelessWidget {
             AtelierRecordStatusSnapshot rs,
             Widget? _,
           ) {
-            final double liveInputNorm = _dbfsToNorm(rs.inputPeakDbfs);
-            return Column(
-              children: <Widget>[
-                const SizedBox(height: 2),
-                GoldenMicButton(
-                  isRecording: true,
-                  liveLevel: liveInputNorm,
-                  onPressed: controller.isBusy
-                      ? null
-                      : () {
-                          unawaited(controller.stopRecording());
-                        },
+            final double sec = rs.isRecording ? rs.durationSec : 0.0;
+            return Center(
+              child: Text(
+                _fmtPreciseTimer(sec),
+                maxLines: 1,
+                softWrap: false,
+                style: AtelierTypography.heroTimer(
+                  p,
+                  size: 42,
+                  color: rs.isRecording ? p.textPrimary : p.textSecondary,
                 ),
-                const SizedBox(height: 12),
-                ReflectiveWaveform(
-                  peaks: controller.waveformPeaks,
-                  progress: 1.0,
-                  isRecording: true,
-                  isLoaded: false,
-                  liveLevel: liveInputNorm,
-                  height: 76,
-                ),
-              ],
+              ),
             );
           },
         ),
-      );
-    }
-
-    return Column(
-      children: <Widget>[
-        const SizedBox(height: 4),
-        GoldenMicButton(
-          isRecording: false,
-          liveLevel: 0.0,
-          onPressed: controller.isBusy
-              ? null
-              : () {
-                  unawaited(controller.startRecording());
-                },
-        ),
-        const SizedBox(height: 10),
-        Text(
-          'Tap to capture uncompressed 48 kHz Float32 audio',
-          textAlign: TextAlign.center,
-          style: AtelierTypography.bodyMuted(p, size: 12),
-        ),
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
-          onPressed: controller.isBusy
-              ? null
-              : () {
-                  unawaited(HapticFeedback.lightImpact());
-                  unawaited(controller.pickAndImportMedia());
-                },
-          icon: Icon(
-            Icons.folder_open_rounded,
-            size: 17,
-            color: p.crimsonAccent,
-          ),
-          label: const Text('Import Audio or MP4 Video'),
-        ),
-      ],
+      ),
     );
   }
 
-  Widget _buildLoadedPlaybackStage(AtelierPalette p) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        RepaintBoundary(
-          child: ValueListenableBuilder<AtelierPlaybackStatusSnapshot>(
-            valueListenable: controller.livePlaybackNotifier,
-            builder: (
-              BuildContext _,
-              AtelierPlaybackStatusSnapshot ps,
-              Widget? _,
-            ) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  ReflectiveWaveform(
-                    peaks: controller.waveformPeaks,
-                    progress: ps.progress,
-                    isRecording: false,
-                    isLoaded: true,
-                    liveLevel: 0.0,
-                    onSeekRatio: controller.seekToRatio,
-                    height: 102,
-                  ),
-                  const SizedBox(height: 6),
-                  SizedBox(
-                    height: 18,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: <Widget>[
-                        Text(
-                          _fmtTime(ps.positionSec),
-                          maxLines: 1,
-                          softWrap: false,
-                          style: AtelierTypography.timecode(p),
-                        ),
-                        Flexible(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            child: Text(
-                              '${ps.sampleRate ~/ 1000} kHz · '
-                              '${controller.params.bypassAll ? 'Dry reference' : controller.params.stylePreset.displayName}',
-                              maxLines: 1,
-                              softWrap: false,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: controller.params.bypassAll
-                                    ? p.textMuted
-                                    : p.goldText,
-                              ),
-                            ),
-                          ),
-                        ),
-                        Text(
-                          _fmtTime(ps.durationSec),
-                          maxLines: 1,
-                          softWrap: false,
-                          style: AtelierTypography.timecode(p),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+  Widget _buildLiveWaveformCanvas(AtelierPalette p, bool isRecording) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: p.recessed,
+        borderRadius: BorderRadius.circular(AtelierRadius.control),
+        border: Border.all(color: p.hairline),
+      ),
+      child: ValueListenableBuilder<AtelierRecordStatusSnapshot>(
+        valueListenable: controller.liveRecordNotifier,
+        builder: (
+          BuildContext _,
+          AtelierRecordStatusSnapshot rs,
+          Widget? _,
+        ) {
+          return LayoutBuilder(
+            builder: (BuildContext _, BoxConstraints constraints) {
+              return ReflectiveWaveform(
+                peaks: controller.waveformPeaks,
+                progress: 1.0,
+                isRecording: rs.isRecording,
+                isLoaded: false,
+                liveLevel: _dbfsToNorm(rs.inputPeakDbfs),
+                height: constraints.maxHeight,
               );
             },
-          ),
-        ),
-        const SizedBox(height: 14),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: <Widget>[
-            _TransportControlTile(
-              tooltip: 'New 48 kHz Recording',
-              icon: Icons.mic_none_rounded,
-              accent: p.recordCrimson,
-              onPressed: controller.isBusy
-                  ? null
-                  : () {
-                      unawaited(controller.startRecording());
-                    },
-            ),
-            _TransportControlTile(
-              tooltip: 'Import Audio or MP4',
-              icon: Icons.folder_open_rounded,
-              onPressed: controller.isBusy
-                  ? null
-                  : () {
-                      unawaited(controller.pickAndImportMedia());
-                    },
-            ),
-            _PrimaryPlayButton(
-              isPlaying: controller.isPlaying,
-              onPressed: controller.isBusy
-                  ? null
-                  : () {
-                      unawaited(controller.togglePlayPause());
-                    },
-            ),
-            _TransportControlTile(
-              tooltip:
-                  controller.playbackStatus.isLooping ? 'Loop On' : 'Loop Off',
-              icon: Icons.repeat_rounded,
-              selected: controller.playbackStatus.isLooping,
-              onPressed: controller.isBusy
-                  ? null
-                  : () => controller
-                      .setLooping(!controller.playbackStatus.isLooping),
-            ),
-            _TransportControlTile(
-              tooltip: 'Stop and Rewind',
-              icon: Icons.replay_rounded,
-              onPressed: controller.isBusy
-                  ? null
-                  : () {
-                      unawaited(controller.stopPlayback());
-                    },
-            ),
-          ],
-        ),
-      ],
+          );
+        },
+      ),
     );
   }
 
-  Widget _buildBusyStrip(AtelierPalette p) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        ClipRRect(
-          borderRadius: BorderRadius.circular(3),
-          child: LinearProgressIndicator(
-            minHeight: 3.5,
-            backgroundColor: p.surfacePressed,
-            valueColor: AlwaysStoppedAnimation<Color>(p.crimsonAccent),
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          controller.busyMessage,
-          textAlign: TextAlign.center,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w600,
-            color: p.goldText,
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// Strictly fixed-height (34 dp) single-row meter strip — guarantees zero
-  /// layout thrashing or scroll jitter during 30 Hz playback & recording.
-  Widget _buildFixedHeightMeterStrip(AtelierPalette p) {
-    if (controller.isRecording) {
-      return RepaintBoundary(
-        child: SizedBox(
-          height: 34,
-          child: ValueListenableBuilder<AtelierRecordStatusSnapshot>(
-            valueListenable: controller.liveRecordNotifier,
-            builder: (
-              BuildContext _,
-              AtelierRecordStatusSnapshot rs,
-              Widget? _,
-            ) {
-              final Color peakDot = rs.inputPeakDbfs > -3.0
-                  ? p.recordCrimson
-                  : (rs.inputPeakDbfs > -36.0 ? p.safeEmerald : p.goldMid);
-              return Row(
-                children: <Widget>[
-                  Expanded(
-                    child: StudioMeterPill(
-                      label: 'IN',
-                      value: '${rs.inputPeakDbfs.toStringAsFixed(1)} dB',
-                      dotColor: peakDot,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: StudioMeterPill(
-                      label: 'RMS',
-                      value: '${rs.inputRmsDbfs.toStringAsFixed(1)} dB',
-                      dotColor: p.goldMid,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: StudioMeterPill(
-                      label: 'GUARD',
-                      value: rs.fallbackCount == 0
-                          ? 'OK'
-                          : 'FB×${rs.fallbackCount}',
-                      dotColor: rs.fallbackCount == 0
-                          ? p.safeEmerald
-                          : p.warningAmber,
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
-      );
-    }
-
-    if (!controller.isLoaded) {
-      return SizedBox(
-        height: 34,
-        child: Row(
-          children: <Widget>[
-            Expanded(
-              child: StudioMeterPill(
-                label: 'ENGINE',
-                value: 'C++20 8-Stage',
-                dotColor: p.safeEmerald,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: StudioMeterPill(
-                label: 'CEILING',
-                value: '-1.0 dBTP',
-                dotColor: p.goldMid,
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
+  Widget _buildLiveLevelMeterSection(AtelierPalette p, bool isRecording) {
     return RepaintBoundary(
-      child: SizedBox(
-        height: 34,
-        child: ValueListenableBuilder<AtelierPlaybackStatusSnapshot>(
-          valueListenable: controller.livePlaybackNotifier,
-          builder: (
-            BuildContext _,
-            AtelierPlaybackStatusSnapshot ps,
-            Widget? _,
-          ) {
-            final AtelierDspMeterSnapshot m = ps.meters;
-            final bool lufsBroadcastOk =
-                m.momentaryLufs >= -19.0 && m.momentaryLufs <= -12.0;
-            final Color peakDot =
-                m.outputPeakDbfs > -1.05 ? p.recordCrimson : p.safeEmerald;
-            return Row(
-              children: <Widget>[
-                Expanded(
-                  child: StudioMeterPill(
-                    label: 'LUFS',
-                    value: m.momentaryLufs <= -100.0
-                        ? '--.-'
-                        : m.momentaryLufs.toStringAsFixed(1),
-                    dotColor: lufsBroadcastOk ? p.safeEmerald : p.goldMid,
+      child: ValueListenableBuilder<AtelierRecordStatusSnapshot>(
+        valueListenable: controller.liveRecordNotifier,
+        builder: (
+          BuildContext _,
+          AtelierRecordStatusSnapshot rs,
+          Widget? _,
+        ) {
+          final bool active = rs.isRecording;
+          final double peakDb = active ? rs.inputPeakDbfs : -120.0;
+          final double rmsDb = active ? rs.inputRmsDbfs : -120.0;
+          final bool clipWarn = active && peakDb > -1.0;
+          final double barFill = _dbfsToNorm(peakDb);
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              // Live precision horizontal dBFS bar
+              Container(
+                height: 8,
+                decoration: BoxDecoration(
+                  color: p.recessed,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: p.hairline),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: barFill,
+                  child: ColoredBox(
+                    color: clipWarn ? p.recordRed : p.cyan,
                   ),
                 ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: StudioMeterPill(
-                    label: 'PEAK',
-                    value: m.outputPeakDbfs <= -100.0
-                        ? '--.-'
-                        : '${m.outputPeakDbfs.toStringAsFixed(1)} dB',
-                    dotColor: peakDot,
-                  ),
+              ),
+              const SizedBox(height: 8),
+              // Fixed-height 32dp tabular telemetry row (zero scroll/layout jitter)
+              SizedBox(
+                height: 32,
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: StudioMeterPill(
+                        label: 'PEAK',
+                        value: peakDb <= -100.0
+                            ? '--.- dB'
+                            : '${peakDb.toStringAsFixed(1)} dB',
+                        dotColor: clipWarn
+                            ? p.recordRed
+                            : (active ? p.cyan : p.textMuted),
+                        alert: clipWarn,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: StudioMeterPill(
+                        label: 'RMS',
+                        value: rmsDb <= -100.0
+                            ? '--.- dB'
+                            : '${rmsDb.toStringAsFixed(1)} dB',
+                        dotColor: active ? p.safeEmerald : p.textMuted,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: StudioMeterPill(
+                        label: 'GUARD',
+                        value: rs.fallbackCount == 0
+                            ? 'NO-SCO'
+                            : 'FB×${rs.fallbackCount}',
+                        dotColor: rs.fallbackCount == 0
+                            ? p.safeEmerald
+                            : p.warningAmber,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: StudioMeterPill(
-                    label: 'GR',
-                    value: '${m.gainReductionDb.toStringAsFixed(1)} dB',
-                    dotColor:
-                        m.gainReductionDb < -0.5 ? p.goldMid : p.textMuted,
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -605,135 +413,88 @@ class AcousticStagePanel extends StatelessWidget {
     return ((dbfs + 60.0) / 60.0).clamp(0.0, 1.0);
   }
 
-  static String _fmtTime(double sec) {
-    final int total = sec.isFinite && sec > 0 ? sec.floor() : 0;
-    final int m = total ~/ 60;
-    final int s = total % 60;
-    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
-  }
-
-  static String _fmtPreciseTime(double sec) {
+  static String _fmtPreciseTimer(double sec) {
     final double safe = sec.isFinite && sec > 0 ? sec : 0.0;
     final int totalSec = safe.floor();
-    final int m = totalSec ~/ 60;
-    final int s = totalSec % 60;
+    final int mins = totalSec ~/ 60;
+    final int secs = totalSec % 60;
     final int tenths = ((safe - totalSec) * 10.0).floor().clamp(0, 9);
-    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}.$tenths';
+    return '${mins.toString().padLeft(2, '0')}:'
+        '${secs.toString().padLeft(2, '0')}.$tenths';
   }
 }
 
-/// Crisp segmented A/B toggle for instant Dry vs Wet auditioning.
-class _AbBypassToggle extends StatelessWidget {
-  const _AbBypassToggle({
-    required this.bypassed,
-    required this.onToggle,
+class _DockActionSquircle extends StatelessWidget {
+  const _DockActionSquircle({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.enabled,
+    required this.onTap,
   });
 
-  final bool bypassed;
-  final VoidCallback onToggle;
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final bool enabled;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final AtelierPalette p = context.atelier;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AtelierRadius.chip),
-        onTap: () {
-          unawaited(HapticFeedback.selectionClick());
-          onToggle();
-        },
-        child: Container(
-          padding: const EdgeInsets.all(2.5),
-          decoration: BoxDecoration(
-            color: p.surface,
-            borderRadius: BorderRadius.circular(AtelierRadius.chip),
-            border: Border.all(color: p.borderStrong),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              _segment(p, label: 'Dry', active: bypassed, isWet: false),
-              _segment(p, label: 'Wet', active: !bypassed, isWet: true),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _segment(
-    AtelierPalette p, {
-    required String label,
-    required bool active,
-    required bool isWet,
-  }) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 140),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: active
-            ? (isWet ? p.crimsonAccent : p.surfacePressed)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          color: active
-              ? (isWet ? p.onBurgundy : p.textPrimary)
-              : p.textMuted,
-        ),
-      ),
-    );
-  }
-}
-
-/// Signature matte oxblood primary play/pause control.
-class _PrimaryPlayButton extends StatelessWidget {
-  const _PrimaryPlayButton({
-    required this.isPlaying,
-    required this.onPressed,
-  });
-
-  final bool isPlaying;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final AtelierPalette p = context.atelier;
-    final bool enabled = onPressed != null;
-
     return Opacity(
       opacity: enabled ? 1.0 : 0.42,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: p.crimsonAccent,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: p.goldMid.withValues(alpha: p.isDark ? 0.65 : 0.45),
-            width: 1.2,
-          ),
+          color: p.tactile,
+          borderRadius: BorderRadius.circular(AtelierRadius.control),
+          border: Border.all(color: p.hairlineStrong),
         ),
         child: Material(
           color: Colors.transparent,
           child: InkWell(
-            borderRadius: BorderRadius.circular(14),
-            onTap: enabled
-                ? () {
-                    unawaited(HapticFeedback.lightImpact());
-                    onPressed?.call();
-                  }
-                : null,
+            borderRadius: BorderRadius.circular(AtelierRadius.control),
+            onTap: enabled ? onTap : null,
             child: SizedBox(
-              width: 60,
-              height: 48,
-              child: Icon(
-                isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                size: 30,
-                color: p.onBurgundy,
+              height: 62,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Icon(icon, size: 16, color: p.cyan),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.0,
+                        fontWeight: FontWeight.w500,
+                        color: p.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -743,59 +504,104 @@ class _PrimaryPlayButton extends StatelessWidget {
   }
 }
 
-class _TransportControlTile extends StatelessWidget {
-  const _TransportControlTile({
-    required this.tooltip,
-    required this.icon,
-    required this.onPressed,
-    this.selected = false,
-    this.accent,
-  });
+class _DockSpecBadge extends StatelessWidget {
+  const _DockSpecBadge({this.onTap});
 
-  final String tooltip;
-  final IconData icon;
-  final VoidCallback? onPressed;
-  final bool selected;
-  final Color? accent;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final AtelierPalette p = context.atelier;
-    final Color iconColor = selected
-        ? p.onBurgundy
-        : (accent ?? p.textPrimary);
-
-    return Tooltip(
-      message: tooltip,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.recessed,
+        borderRadius: BorderRadius.circular(AtelierRadius.control),
+        border: Border.all(color: p.hairline),
+      ),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           borderRadius: BorderRadius.circular(AtelierRadius.control),
-          onTap: onPressed == null
+          onTap: onTap == null
               ? null
               : () {
                   unawaited(HapticFeedback.selectionClick());
-                  onPressed?.call();
+                  onTap?.call();
                 },
-          child: Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(AtelierRadius.control),
-              color: selected ? p.crimsonAccent : p.surfaceElevated,
-              border: Border.all(
-                color: selected
-                    ? p.crimsonAccent
-                    : (accent?.withValues(alpha: 0.45) ?? p.borderSubtle),
+          child: SizedBox(
+            height: 62,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  Text(
+                    '48 kHz',
+                    maxLines: 1,
+                    style: AtelierTypography.meterValue(
+                      p,
+                      size: 13.0,
+                      color: p.cyan,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '32-BIT FLOAT',
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.5,
+                      fontFeatures: AtelierTypography.tabular,
+                      color: p.textSecondary,
+                    ),
+                  ),
+                ],
               ),
-            ),
-            child: Icon(
-              icon,
-              size: 20,
-              color: onPressed == null ? p.disabledFg : iconColor,
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _CaptureErrorStrip extends StatelessWidget {
+  const _CaptureErrorStrip({
+    required this.message,
+    required this.onDismiss,
+  });
+
+  final String message;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final AtelierPalette p = context.atelier;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: p.dangerSoft,
+        borderRadius: BorderRadius.circular(AtelierRadius.control),
+        border: Border.all(color: p.recordRed.withValues(alpha: 0.6)),
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(Icons.error_outline_rounded, size: 16, color: p.recordRed),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(fontSize: 11.5, color: p.textPrimary),
+            ),
+          ),
+          IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            onPressed: onDismiss,
+            icon: Icon(Icons.close_rounded, size: 16, color: p.textSecondary),
+          ),
+        ],
       ),
     );
   }

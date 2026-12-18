@@ -1,8 +1,9 @@
 """Central configuration for the ENvoice Colab T4 6-Stage AI Broadcast Backend.
 
-All paths, stage hyperparameters, memory/OLA windowing limits, and FastAPI
-server settings are unified here so `server.py`, `pipeline.py`, and every
-isolated stage subprocess share identical invariants.
+All paths, stage hyperparameters, memory/OLA windowing limits, strict AI rules,
+default Broadcast Reference Profile paths, and FastAPI server settings are
+unified here so `server.py`, `pipeline.py`, and every isolated stage subprocess
+share identical invariants.
 """
 
 from __future__ import annotations
@@ -10,6 +11,10 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+
+
+BACKEND_DIR = Path(__file__).resolve().parent
+PRESETS_DIR = BACKEND_DIR / "presets"
 
 
 @dataclass(frozen=True)
@@ -27,6 +32,12 @@ class PathConfig:
             os.environ.get("ENVOICE_VENV_PYTHON", "/content/envoice_venv/bin/python")
         )
     )
+    broadcast_reference_profile: Path = field(
+        default_factory=lambda: PRESETS_DIR / "broadcast_reference_profile.json"
+    )
+    broadcast_reference_wav: Path = field(
+        default_factory=lambda: PRESETS_DIR / "broadcast_reference_clean.wav"
+    )
 
     def job_dir(self, job_id: str) -> Path:
         return self.work_root / job_id
@@ -42,6 +53,7 @@ class ServerConfig:
     poll_hint_seconds: int = 5
     max_upload_mb: int = 500
     max_queued_jobs: int = 16
+    strict_ai_default: bool = os.environ.get("ENVOICE_STRICT_AI", "1") != "0"
 
 
 @dataclass(frozen=True)
@@ -111,12 +123,14 @@ class Stage5SrConfig:
 
 @dataclass(frozen=True)
 class Stage6MasteringConfig:
-    """Stage 6: Silero VAD Reference Matching (Minimum-Phase FIR) + Broadcast Mastering."""
+    """Stage 6: 1/3-Octave LTAS Broadcast Reference Match + Studio Mastering."""
 
     default_match_alpha: float = 0.75
-    max_eq_boost_db: float = 6.0
-    max_eq_cut_db: float = -6.0
+    max_eq_boost_db: float = 6.5
+    max_eq_cut_db: float = -6.5
     fir_taps: int = 1025
+    hpf_hz: float = 78.0
+    pause_floor_nominal_dbfs: float = -60.5
     target_lufs: float = -16.0
     true_peak_dbtp: float = -1.0
     export_subtype: str = "PCM_24"

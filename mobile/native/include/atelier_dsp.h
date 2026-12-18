@@ -28,14 +28,15 @@ extern "C" {
 #define ATELIER_BLOCK_FRAMES 480
 #define ATELIER_MAX_CHANNELS 2
 
-/* Dolby On-inspired 6 signature style presets (Stage 3) */
+/* Signature vocal style presets (Stage 3, including flagship Broadcast Reference) */
 typedef enum AtelierStylePreset {
   ATELIER_STYLE_STANDARD = 0,
   ATELIER_STYLE_NATURAL = 1,
   ATELIER_STYLE_THUMP = 2,
   ATELIER_STYLE_AMPED = 3,
   ATELIER_STYLE_LYRIC = 4,
-  ATELIER_STYLE_DEEP = 5
+  ATELIER_STYLE_DEEP = 5,
+  ATELIER_STYLE_BROADCAST = 6
 } AtelierStylePreset;
 
 /* Studio Reverb spaces (Stage 7A — Dattorro Diffused Tank with 30-45 ms Pre-Delay) */
@@ -58,7 +59,7 @@ typedef struct AtelierDspHandle AtelierDspHandle;
 
 /* Fixed-layout parameter block shared between Dart FFI and C++20 DSP */
 typedef struct AtelierDspParams {
-  int32_t style_preset;       /* 0..5 (AtelierStylePreset) */
+  int32_t style_preset;       /* 0..6 (AtelierStylePreset) */
   float bass_db;              /* -6.0 .. +6.0 dB (115 Hz Bell) */
   float mids_db;              /* -6.0 .. +6.0 dB (-310 Hz mud cut / +1.2 kHz body) */
   float treble_db;            /* -6.0 .. +6.0 dB (4 kHz presence + 11 kHz air) */

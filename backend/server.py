@@ -4,15 +4,16 @@ Designed for free Cloudflare Tunnel (`trycloudflare.com`) and ngrok reliability:
 every HTTP request completes in < 2 seconds by decoupling uploads from long-
 running GPU restoration:
   1. POST /jobs               -> streams upload to disk, returns 202 + job_id
-  2. GET  /jobs/{id}/status   -> polled every 5 s for live stage & progress %
-  3. GET  /jobs/{id}/download -> streams 48 kHz WAV master when completed
+  2. GET  /jobs/{id}/status   -> polled every 5 s for live stage, AI model & progress %
+  3. GET  /jobs/{id}/download -> streams 48 kHz 24-bit TPDF WAV master when completed
   4. DELETE /jobs/{id}        -> cancels queued/running job (& optional purge)
-  5. GET  /health             -> public health & GPU queue status
+  5. GET  /health             -> public health, strict AI model readiness & GPU queue status
 """
 
 from __future__ import annotations
 
 import hmac
+import importlib.util
 import re
 import shutil
 import sys
@@ -111,6 +112,14 @@ def _detect_gpu_name() -> str | None:
     return None
 
 
+def _probe_ai_engines() -> dict[str, bool]:
+    return {
+        "MossFormer2_ClearVoice": importlib.util.find_spec("clearvoice") is not None,
+        "ResembleEnhance": importlib.util.find_spec("resemble_enhance") is not None,
+        "SileroVAD": importlib.util.find_spec("silero_vad") is not None,
+    }
+
+
 def create_app(cfg: PipelineConfig = DEFAULT_CONFIG) -> FastAPI:
     """Create and wire the FastAPI application with an isolated GPU JobManager."""
     manager = JobManager(cfg=cfg)
@@ -126,7 +135,7 @@ def create_app(cfg: PipelineConfig = DEFAULT_CONFIG) -> FastAPI:
 
     app = FastAPI(
         title="ENvoice — AI Broadcast Studio API",
-        version="2.0.0",
+        version="2.1.0",
         lifespan=lifespan,
     )
     app.state.job_manager = manager
@@ -153,10 +162,14 @@ def create_app(cfg: PipelineConfig = DEFAULT_CONFIG) -> FastAPI:
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
+        engines = _probe_ai_engines()
         return {
             "status": "ok",
             "service": "envoice-ai",
             "gpu": _detect_gpu_name(),
+            "strict_ai": cfg.server.strict_ai_default,
+            "broadcast_reference_ready": cfg.paths.broadcast_reference_profile.is_file(),
+            "engines": engines,
             "poll_interval_sec": cfg.server.poll_hint_seconds,
             "max_upload_mb": cfg.server.max_upload_mb,
             **manager.queue_stats(),
@@ -171,7 +184,7 @@ def create_app(cfg: PipelineConfig = DEFAULT_CONFIG) -> FastAPI:
         file: UploadFile = File(..., description="Primary voiceover audio or MP4 video file."),
         reference_file: UploadFile | None = File(
             default=None,
-            description="Optional pro reference voiceover track for Stage 6 VAD matching.",
+            description="Optional custom reference voiceover track (defaults to Broadcast Reference Profile).",
         ),
         preserve_stereo: bool = Form(default=False),
         skip_declick: bool = Form(default=False),
@@ -181,11 +194,36 @@ def create_app(cfg: PipelineConfig = DEFAULT_CONFIG) -> FastAPI:
         tau: float = Form(default=cfg.stage4.tau),
         lambd: float = Form(default=cfg.stage4.lambd),
         consonant_mix: float = Form(default=cfg.stage4.stage2_consonant_mix),
+        match_reference: bool = Form(default=True),
         match_alpha: float = Form(default=cfg.stage6.default_match_alpha),
+        reference_match_strength: float | None = Form(default=None),
         target_lufs: float = Form(default=cfg.stage6.target_lufs),
         true_peak: float = Form(default=cfg.stage6.true_peak_dbtp),
         export_subtype: str = Form(default=cfg.stage6.export_subtype),
+        strict_ai: bool = Form(default=True),
     ) -> dict[str, Any]:
+        if strict_ai:
+            engines = _probe_ai_engines()
+            missing = [
+                name
+                for name, ok in (
+                    ("ClearVoice (MossFormer2_SE_48K / SR_48K)", engines["MossFormer2_ClearVoice"]),
+                    ("ResembleEnhance", engines["ResembleEnhance"]),
+                )
+                if not ok
+            ]
+            if missing:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=(
+                        f"STRICT_AI error: required neural engines are not installed in the active "
+                        f"Colab runtime ({', '.join(missing)}). Run `bash backend/setup_colab.sh`."
+                    ),
+                )
+
+        effective_strength = (
+            reference_match_strength if reference_match_strength is not None else match_alpha
+        )
         try:
             options = JobOptions(
                 preserve_stereo=preserve_stereo,
@@ -196,12 +234,15 @@ def create_app(cfg: PipelineConfig = DEFAULT_CONFIG) -> FastAPI:
                 tau=tau,
                 lambd=lambd,
                 consonant_mix=consonant_mix,
-                match_alpha=match_alpha,
+                match_reference=match_reference,
+                match_alpha=effective_strength,
+                reference_match_strength=effective_strength,
                 target_lufs=target_lufs,
                 true_peak=true_peak,
                 export_subtype=export_subtype,
                 use_silero_vad=True,
                 require_ffmpeg=False,
+                strict_ai=strict_ai,
             )
         except ValueError as exc:
             raise HTTPException(
@@ -239,6 +280,7 @@ def create_app(cfg: PipelineConfig = DEFAULT_CONFIG) -> FastAPI:
         return {
             "job_id": job_status.job_id,
             "status": job_status.status,
+            "strict_ai": options.strict_ai,
             "poll_interval_sec": cfg.server.poll_hint_seconds,
             "status_url": f"/jobs/{job_status.job_id}/status",
             "download_url": f"/jobs/{job_status.job_id}/download",
@@ -279,9 +321,14 @@ def create_app(cfg: PipelineConfig = DEFAULT_CONFIG) -> FastAPI:
                 detail=f"Job '{job_id}' not found.",
             )
         if job_status.status != "completed" or not job_status.output_path:
+            detail = (
+                f"Job '{job_id}' failed: {job_status.error}"
+                if job_status.status == "failed" and job_status.error
+                else f"Job '{job_id}' is currently '{job_status.status}' and not ready for download."
+            )
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"Job '{job_id}' is currently '{job_status.status}' and not ready for download.",
+                detail=detail,
             )
 
         out_file = Path(job_status.output_path)

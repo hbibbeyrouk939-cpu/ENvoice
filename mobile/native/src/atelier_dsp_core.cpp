@@ -42,7 +42,7 @@ inline AtelierDspParams makeDefaultParams() noexcept {
 
 inline AtelierDspParams sanitizeParams(const AtelierDspParams& raw) noexcept {
   AtelierDspParams p{};
-  p.style_preset = clampInt(raw.style_preset, ATELIER_STYLE_STANDARD, ATELIER_STYLE_DEEP);
+  p.style_preset = clampInt(raw.style_preset, ATELIER_STYLE_STANDARD, ATELIER_STYLE_BROADCAST);
   p.bass_db = clampFloat(raw.bass_db, -6.0f, 6.0f);
   p.mids_db = clampFloat(raw.mids_db, -6.0f, 6.0f);
   p.treble_db = clampFloat(raw.treble_db, -6.0f, 6.0f);
@@ -286,14 +286,22 @@ class AtelierProcessor {
         static_cast<double>(params_.treble_db),
         effective_warmth);
 
+    const double effective_deesser = std::clamp(
+        std::max(static_cast<double>(params_.deesser_amount), spec.base_deesser),
+        0.0,
+        1.0);
     stage5_deesser_.configure(
         sr,
-        static_cast<double>(params_.deesser_amount),
+        effective_deesser,
         spec.deesser_sensitivity_boost_db);
 
+    const double effective_boost = std::clamp(
+        static_cast<double>(params_.boost_level) + spec.base_boost_level,
+        0.0,
+        10.0);
     stage6_maximizer_.configure(
         sr,
-        static_cast<double>(params_.boost_level),
+        effective_boost,
         spec.comp_ratio,
         spec.comp_attack_ms);
 
@@ -441,6 +449,36 @@ ATELIER_API int32_t atelier_dsp_self_test(void) {
   if (!std::isfinite(int_lufs) || int_lufs < -30.0f || int_lufs > 0.0f) {
     return -16;
   }
+
+  // Test 3: Flagship Broadcast Reference preset + Non-Gating Organic Pause Floor Guard
+  proc->reset();
+  AtelierDspParams p_bcast = atelier::makeDefaultParams();
+  p_bcast.style_preset = ATELIER_STYLE_BROADCAST;
+  p_bcast.noise_reduction = 0.85f;
+  proc->setParams(p_bcast);
+
+  // Feed -50 dBFS room pause tone (amp ~ 0.00316) and confirm it is NEVER gated to -96 dBFS
+  for (int32_t blk = 0; blk < 20; ++blk) {
+    for (int32_t i = 0; i < ATELIER_BLOCK_FRAMES; ++i) {
+      const double t = static_cast<double>(blk * ATELIER_BLOCK_FRAMES + i) /
+                       static_cast<double>(ATELIER_SAMPLE_RATE);
+      in_buf[static_cast<size_t>(i)] =
+          static_cast<float>(0.00316 * std::sin(atelier::dsp::kTwoPi * 440.0 * t));
+    }
+    if (proc->processBlock(in_buf.data(), out_buf.data(), ATELIER_BLOCK_FRAMES, 1) != 0) {
+      return -17;
+    }
+  }
+  double pause_sq = 0.0;
+  for (float s : out_buf) {
+    pause_sq += static_cast<double>(s) * static_cast<double>(s);
+  }
+  const double pause_rms_db = atelier::dsp::linearToDb(
+      std::sqrt(pause_sq / static_cast<double>(ATELIER_BLOCK_FRAMES)));
+  if (pause_rms_db < -66.0) {  // Must never crush pauses to -96 dBFS digital silence
+    return -18;
+  }
+
   return 0;
 }
 

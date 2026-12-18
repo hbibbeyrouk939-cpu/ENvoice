@@ -130,11 +130,15 @@ def _write_wav_pure_python(
         raw = np.ascontiguousarray(arr, dtype="<f4").tobytes()
         fmt_tag, bits, bps = 3, 32, 4
     elif subtype == "PCM_16":
-        q = np.clip(np.round(np.clip(arr, -1.0, 1.0) * 32767.0), -32768, 32767).astype("<i2")
+        rng = np.random.default_rng(seed=48016)
+        tpdf = (rng.uniform(-0.5, 0.5, size=arr.shape) + rng.uniform(-0.5, 0.5, size=arr.shape)) / 32768.0
+        q = np.clip(np.round(np.clip(arr.astype(np.float64) + tpdf, -1.0, 32767.0 / 32768.0) * 32768.0), -32768, 32767).astype("<i2")
         raw = np.ascontiguousarray(q).tobytes()
         fmt_tag, bits, bps = 1, 16, 2
     elif subtype == "PCM_24":
-        q = np.clip(np.round(np.clip(arr, -1.0, 1.0) * 8388607.0), -8388608, 8388607).astype(np.int32)
+        rng = np.random.default_rng(seed=48024)
+        tpdf = (rng.uniform(-0.5, 0.5, size=arr.shape) + rng.uniform(-0.5, 0.5, size=arr.shape)) / 8388608.0
+        q = np.clip(np.round(np.clip(arr.astype(np.float64) + tpdf, -1.0, 8388607.0 / 8388608.0) * 8388608.0), -8388608, 8388607).astype(np.int32)
         flat = q.reshape(-1)
         out_b = np.empty((flat.size, 3), dtype=np.uint8)
         out_b[:, 0] = flat & 0xFF
@@ -288,11 +292,21 @@ def write_audio(
     audio: np.ndarray,
     sample_rate: int = TARGET_SR,
     subtype: ExportSubtype = "FLOAT",
+    *,
+    tpdf_dither: bool = True,
 ) -> Path:
-    """Atomically write `(frames, channels)` or 1D float32 audio to WAV."""
+    """Atomically write `(frames, channels)` or 1D float32 audio to WAV (with TPDF dither for PCM)."""
     dest = Path(path)
     arr = _ensure_2d(audio)
     arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+
+    if tpdf_dither and subtype in {"PCM_16", "PCM_24"}:
+        lsb = (1.0 / 8388608.0) if subtype == "PCM_24" else (1.0 / 32768.0)
+        max_pos = 1.0 - lsb
+        rng = np.random.default_rng(seed=2026048)
+        dither = (rng.uniform(-0.5, 0.5, size=arr.shape) + rng.uniform(-0.5, 0.5, size=arr.shape)) * lsb
+        quant = np.round(np.clip(arr.astype(np.float64) + dither, -1.0, max_pos) / lsb) * lsb
+        arr = np.clip(quant, -1.0, max_pos).astype(np.float32)
 
     if sf is not None:
         dest.parent.mkdir(parents=True, exist_ok=True)

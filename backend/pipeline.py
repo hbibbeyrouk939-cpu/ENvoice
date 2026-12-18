@@ -5,9 +5,11 @@ dedicated child Python process (`subprocess.Popen` in its own process group) so
 PyTorch CUDA memory is 100% reclaimed by the OS between stages (guaranteeing
 peak VRAM < 5 GB on Colab T4 even for multi-hour recordings).
 
-Each stage writes an atomic 48 kHz Float32 WAV checkpoint (`ckpt0..ckpt5`) and
-persists `status.json` so polling (`GET /jobs/{id}/status`) is instant (< 5 ms)
-and cancellation (`DELETE /jobs/{id}`) terminates active GPU work cleanly.
+STRICT AI ENFORCEMENT (`strict_ai=True` default):
+Never silently falls back to basic SciPy/Wiener filters when neural models fail
+to load — reports exact active AI engine names (`MossFormer2_SE_48K`,
+`ResembleEnhance`, `MossFormer2_SR_48K`, etc.) or fails loudly with the exact
+exception persisted in `status.json`.
 """
 
 from __future__ import annotations
@@ -39,16 +41,20 @@ except ImportError:
 JobState = Literal["queued", "running", "completed", "failed", "cancelled"]
 _SAFE_JOB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,80}$")
 
-STAGE_PROGRESS_MAP: dict[str, tuple[int, str]] = {
-    "queued": (0, "Queued for GPU processing"),
-    "stage0_prep": (5, "Stage 0: 48 kHz / 32-bit float pre-conditioning"),
-    "stage1_declick": (15, "Stage 1: Surgical mouth-click & plosive removal"),
-    "stage2_se": (30, "Stage 2: MossFormer2_SE_48K spectral cleaning"),
-    "stage3_apollo": (35, "Stage 3: Conditional Apollo compression restoration"),
-    "stage4_resemble": (75, "Stage 4: Resemble Enhance broadcast mic warmth (nfe=128)"),
-    "stage5_sr": (90, "Stage 5: MossFormer2_SR_48K 48 kHz air restoration"),
-    "stage6_mastering": (98, "Stage 6: VAD reference match & -16 LUFS mastering"),
-    "done": (100, "Completed — 48 kHz Broadcast Master Ready"),
+STAGE_PROGRESS_MAP: dict[str, tuple[int, str, str]] = {
+    "queued": (0, "Queued for GPU processing", "Queue"),
+    "stage0_prep": (5, "Stage 0: 48 kHz / 32-bit float pre-conditioning", "PreConditioner_48K"),
+    "stage1_declick": (15, "Stage 1: Paul-L + Silero VAD de-click & plosive guard", "PaulL_SileroVAD_DeClick"),
+    "stage2_se": (30, "Stage 2: MossFormer2_SE_48K neural spectral cleaning", "MossFormer2_SE_48K"),
+    "stage3_apollo": (35, "Stage 3: Apollo (JusperLee/Apollo) codec rescue", "Apollo"),
+    "stage4_resemble": (75, "Stage 4: ResembleEnhance broadcast condenser warmth", "ResembleEnhance"),
+    "stage5_sr": (90, "Stage 5: MossFormer2_SR_48K 48 kHz super-resolution", "MossFormer2_SR_48K"),
+    "stage6_mastering": (
+        98,
+        "Stage 6: Broadcast Reference 1/3-oct LTAS match & True-Peak master",
+        "BroadcastReferenceMastering_48K_24bit",
+    ),
+    "done": (100, "Completed — 48 kHz 24-bit Broadcast Master Ready", "Completed"),
 }
 
 
@@ -64,7 +70,7 @@ def _validate_job_id(job_id: str) -> str:
 
 @dataclass
 class JobOptions:
-    """Validated per-job restoration parameters."""
+    """Validated per-job restoration parameters (`strict_ai=True` enforced by default)."""
 
     preserve_stereo: bool = False
     skip_declick: bool = False
@@ -74,14 +80,22 @@ class JobOptions:
     tau: float = 0.5
     lambd: float = 0.9
     consonant_mix: float = 0.15
+    match_reference: bool = True
     match_alpha: float = 0.75
+    reference_match_strength: float | None = None
     target_lufs: float = -16.0
     true_peak: float = -1.0
     export_subtype: str = "PCM_24"
     use_silero_vad: bool = True
     require_ffmpeg: bool = False
+    strict_ai: bool = True
 
     def __post_init__(self) -> None:
+        if self.reference_match_strength is not None:
+            self.match_alpha = float(self.reference_match_strength)
+        else:
+            self.reference_match_strength = float(self.match_alpha)
+
         if not (16 <= int(self.nfe) <= 256):
             raise ValueError("nfe must be between 16 and 256.")
         if not (0.0 <= float(self.tau) <= 1.0):
@@ -91,7 +105,7 @@ class JobOptions:
         if not (0.0 <= float(self.consonant_mix) <= 0.45):
             raise ValueError("consonant_mix must be between 0.0 and 0.45.")
         if not (0.0 <= float(self.match_alpha) <= 1.0):
-            raise ValueError("match_alpha must be between 0.0 and 1.0.")
+            raise ValueError("reference_match_strength / match_alpha must be between 0.0 and 1.0.")
         if not (-24.0 <= float(self.target_lufs) <= -9.0):
             raise ValueError("target_lufs must be between -24.0 and -9.0.")
         if not (-3.0 <= float(self.true_peak) <= -0.1):
@@ -111,6 +125,7 @@ class JobStatus:
     progress_percent: int
     created_at: str
     updated_at: str
+    active_engine: str = "Queue"
     started_at: str | None = None
     finished_at: str | None = None
     input_filename: str = ""
@@ -133,6 +148,7 @@ class JobStatus:
             progress_percent=int(data.get("progress_percent", 0)),
             created_at=str(data.get("created_at", _utc_now_iso())),
             updated_at=str(data.get("updated_at", _utc_now_iso())),
+            active_engine=str(data.get("active_engine", "")),
             started_at=data.get("started_at"),
             finished_at=data.get("finished_at"),
             input_filename=str(data.get("input_filename", "")),
@@ -257,16 +273,22 @@ class JobManager:
             or f"job_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
         )
         now = _utc_now_iso()
+        ref_label = (
+            reference_path.name
+            if reference_path is not None
+            else ("broadcast_reference_profile.json" if options.match_reference else None)
+        )
         status = JobStatus(
             job_id=resolved_id,
             status="queued",
             current_stage="queued",
             current_stage_label=STAGE_PROGRESS_MAP["queued"][1],
+            active_engine=STAGE_PROGRESS_MAP["queued"][2],
             progress_percent=0,
             created_at=now,
             updated_at=now,
             input_filename=input_path.name,
-            reference_filename=reference_path.name if reference_path else None,
+            reference_filename=ref_label,
             options=asdict(options),
         )
         with self._lock:
@@ -353,6 +375,7 @@ class JobManager:
             status.updated_at = now
             status.current_stage = "stage0_prep"
             status.current_stage_label = STAGE_PROGRESS_MAP["stage0_prep"][1]
+            status.active_engine = STAGE_PROGRESS_MAP["stage0_prep"][2]
             status.progress_percent = 0
             self._write_status_file(status)
 
@@ -384,9 +407,10 @@ class JobManager:
             expected_out: Path,
         ) -> dict[str, Any]:
             _check_cancel()
-            pct, label = STAGE_PROGRESS_MAP[stage_key]
+            pct, label, default_engine = STAGE_PROGRESS_MAP[stage_key]
             status.current_stage = stage_key
             status.current_stage_label = label
+            status.active_engine = default_engine
             _save_status()
 
             metrics_file = job_dir / f"{stage_key}_metrics.json"
@@ -399,7 +423,8 @@ class JobManager:
             ]
             env = os.environ.copy()
             repo_root = str(Path(__file__).resolve().parents[1])
-            env["PYTHONPATH"] = f"{repo_root}:{env.get('PYTHONPATH', '')}".rstrip(":")
+            sep = ";" if os.name == "nt" else ":"
+            env["PYTHONPATH"] = f"{repo_root}{sep}{env.get('PYTHONPATH', '')}".rstrip(sep)
 
             proc = subprocess.Popen(
                 cmd,
@@ -418,10 +443,10 @@ class JobManager:
 
             _check_cancel()
             if proc.returncode != 0:
-                err_tail = (stderr or stdout or "unknown error").strip()[-800:]
-                raise RuntimeError(f"{stage_key} failed (rc={proc.returncode}): {err_tail}")
+                err_tail = (stderr or stdout or "unknown error").strip()[-1200:]
+                raise RuntimeError(f"{stage_key} [{default_engine}] failed (rc={proc.returncode}): {err_tail}")
             if not expected_out.is_file():
-                raise RuntimeError(f"{stage_key} completed without creating {expected_out.name}")
+                raise RuntimeError(f"{stage_key} [{default_engine}] completed without creating {expected_out.name}")
 
             stage_metrics: dict[str, Any] = {}
             if metrics_file.is_file():
@@ -430,6 +455,13 @@ class JobManager:
                 except Exception:
                     stage_metrics = {}
 
+            reported_engine = str(stage_metrics.get("engine") or default_engine)
+            if options.strict_ai and "Fallback" in reported_engine:
+                raise RuntimeError(
+                    f"STRICT_AI violation in {stage_key}: unexpected fallback engine '{reported_engine}'."
+                )
+
+            status.active_engine = reported_engine
             status.stages[stage_key] = stage_metrics
             status.progress_percent = pct
             _save_status()
@@ -449,7 +481,7 @@ class JobManager:
                 peak_ceiling_dbfs=self.cfg.audio.peak_headroom_dbfs,
             )
             write_audio(ckpt0, prepped, sr, subtype="FLOAT")
-            status.stages["stage0_prep"] = prep_stats
+            status.stages["stage0_prep"] = {"engine": "PreConditioner_48K", **prep_stats}
             status.progress_percent = STAGE_PROGRESS_MAP["stage0_prep"][0]
             _save_status()
 
@@ -478,6 +510,8 @@ class JobManager:
                 "--overlap-sec",
                 str(self.cfg.stage2.overlap_sec),
             ]
+            if not options.strict_ai:
+                s2_args.append("--allow-dsp-fallback")
             _exec_stage("stage2_se", stages_dir / "stage2_se.py", s2_args, ckpt2)
 
             # Stage 3 (Conditional): Apollo codec restoration
@@ -493,6 +527,8 @@ class JobManager:
                     "--overlap-sec",
                     str(self.cfg.stage3.overlap_sec),
                 ]
+                if not options.strict_ai:
+                    s3_args.append("--allow-dsp-fallback")
                 _exec_stage("stage3_apollo", stages_dir / "stage3_apollo.py", s3_args, ckpt3)
                 stage4_input = ckpt3
             else:
@@ -526,6 +562,8 @@ class JobManager:
                 "--overlap-sec",
                 str(self.cfg.stage4.overlap_sec),
             ]
+            if not options.strict_ai:
+                s4_args.append("--allow-dsp-fallback")
             _exec_stage("stage4_resemble", stages_dir / "stage4_resemble.py", s4_args, ckpt4)
 
             # Stage 5: MossFormer2_SR_48K 48 kHz Air Super-Resolution
@@ -545,16 +583,22 @@ class JobManager:
                     "--overlap-sec",
                     str(self.cfg.stage5.overlap_sec),
                 ]
+                if not options.strict_ai:
+                    s5_args.append("--allow-dsp-fallback")
                 _exec_stage("stage5_sr", stages_dir / "stage5_sr.py", s5_args, ckpt5)
 
-            # Stage 6: VAD Reference Match (Minimum-Phase FIR) & Broadcast Mastering
+            # Stage 6: 1/3-Octave LTAS Broadcast Reference Match & 24-bit TPDF Mastering
             s6_args = [
                 "--input",
                 str(ckpt5),
                 "--output",
                 str(final_wav),
+                "--reference-profile",
+                str(self.cfg.paths.broadcast_reference_profile),
                 "--match-alpha",
                 str(options.match_alpha),
+                "--max-match-db",
+                str(self.cfg.stage6.max_eq_boost_db),
                 "--target-lufs",
                 str(options.target_lufs),
                 "--true-peak",
@@ -562,6 +606,8 @@ class JobManager:
                 "--export-subtype",
                 str(options.export_subtype),
             ]
+            if not options.match_reference:
+                s6_args.append("--no-reference-match")
             if reference_path is not None and reference_path.is_file():
                 s6_args.extend(["--reference", str(reference_path)])
             if not options.use_silero_vad:
@@ -572,6 +618,7 @@ class JobManager:
             status.status = "completed"
             status.current_stage = "done"
             status.current_stage_label = STAGE_PROGRESS_MAP["done"][1]
+            status.active_engine = STAGE_PROGRESS_MAP["done"][2]
             status.progress_percent = 100
             status.output_path = str(final_wav)
             status.finished_at = _utc_now_iso()

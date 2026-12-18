@@ -11,8 +11,8 @@ import '../theme/atelier_theme.dart';
 import 'editorial_components.dart';
 import 'gold_chrome.dart';
 
-/// Opens Screen 9 — ENvoice Master Export sheet for 48 kHz WAV & Lossless MP4
-/// with custom SAF folder selection, public MediaStore saving, and native Share.
+/// Opens the Dark Engineering Studio Master Export drawer (48 kHz TPDF WAV &
+/// Lossless MP4 Video Remux wired to Kotlin `StudioStorageManager`).
 Future<void> showStudioExportSheet(
   BuildContext context, {
   required StudioAudioController controller,
@@ -139,74 +139,95 @@ class _StudioExportSheetState extends State<StudioExportSheet> {
         final SavedPublicFileReport? publicSave = _target == _ExportTarget.mp4
             ? ctrl.lastPublicVideoSave
             : ctrl.lastPublicWavSave;
-
         final String? localSavedPath = _target == _ExportTarget.mp4
             ? vidRep?.outputMp4Path
             : wavRep?.outputPath;
 
         return Container(
           decoration: BoxDecoration(
-            color: pal.scaffoldBg,
+            color: pal.panel,
             borderRadius: const BorderRadius.vertical(
               top: Radius.circular(AtelierRadius.sheet),
             ),
-            border: Border(
-              top: BorderSide(color: pal.borderStrong, width: 1.0),
-            ),
+            border: Border(top: BorderSide(color: pal.hairlineStrong)),
           ),
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
                 Center(
                   child: Container(
-                    width: 36,
+                    width: 34,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: pal.borderStrong,
+                      color: pal.hairlineStrong,
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
                 ),
-                const SizedBox(height: 14),
-                _buildHeader(pal, busy),
-                const SizedBox(height: 14),
-                _buildDestinationCard(pal, ctrl.exportDestination, busy),
                 const SizedBox(height: 12),
+                Row(
+                  children: <Widget>[
+                    Icon(Icons.download_rounded, size: 20, color: pal.cyan),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Export Broadcast Master',
+                        style:
+                            AtelierTypography.editorialHeadline(pal, size: 16),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: busy ? null : () => Navigator.of(context).pop(),
+                      icon: Icon(
+                        Icons.close_rounded,
+                        size: 18,
+                        color: pal.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                _buildDestinationCard(pal, ctrl.exportDestination, busy),
+                const SizedBox(height: 10),
                 if (ctrl.hasSourceVideo) ...<Widget>[
-                  _buildTargetToggle(pal, busy),
-                  const SizedBox(height: 12),
+                  SlidingSegmentedPill(
+                    leftLabel: '48 kHz WAV',
+                    rightLabel: 'LOSSLESS MP4',
+                    isRightSelected: _target == _ExportTarget.mp4,
+                    enabled: !busy,
+                    onChanged: (bool mp4) {
+                      setState(() {
+                        _target = mp4 ? _ExportTarget.mp4 : _ExportTarget.wav;
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 10),
                 ],
                 if (_target == _ExportTarget.mp4 && ctrl.hasSourceVideo)
-                  _buildMp4OptionsCard(pal, busy)
+                  _buildMp4Options(pal, busy)
                 else
-                  _buildWavOptionsCard(pal, busy),
+                  _buildWavOptions(pal, busy),
                 if (busy) ...<Widget>[
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(3),
                     child: LinearProgressIndicator(
                       minHeight: 4,
-                      backgroundColor: pal.surfacePressed,
-                      valueColor: AlwaysStoppedAnimation<Color>(
-                        pal.crimsonAccent,
-                      ),
+                      backgroundColor: pal.recessed,
+                      valueColor: AlwaysStoppedAnimation<Color>(pal.cyan),
                     ),
                   ),
                   const SizedBox(height: 6),
                   Text(
                     ctrl.busyMessage,
                     textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: pal.goldText,
-                    ),
+                    style: TextStyle(fontSize: 11.5, color: pal.cyan),
                   ),
                 ],
                 if (localSavedPath != null && !busy) ...<Widget>[
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
                   _buildSuccessCard(
                     pal,
                     localPath: localSavedPath,
@@ -215,10 +236,10 @@ class _StudioExportSheetState extends State<StudioExportSheet> {
                     vidRep: _target == _ExportTarget.mp4 ? vidRep : null,
                   ),
                 ],
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
                 LiquidGoldButton(
                   label: _target == _ExportTarget.mp4 && ctrl.hasSourceVideo
-                      ? 'Export & Save MP4 (${_mp4BitrateKbps}k AAC)'
+                      ? 'Export Lossless MP4 (${_mp4BitrateKbps}k AAC)'
                       : 'Bounce & Save ${_wavFormat.displayName} WAV',
                   icon: _target == _ExportTarget.mp4 && ctrl.hasSourceVideo
                       ? Icons.movie_creation_outlined
@@ -237,99 +258,44 @@ class _StudioExportSheetState extends State<StudioExportSheet> {
     );
   }
 
-  Widget _buildHeader(AtelierPalette pal, bool busy) {
-    return Row(
-      children: <Widget>[
-        Container(
-          width: 40,
-          height: 40,
-          decoration: BoxDecoration(
-            color: pal.crimsonAccent,
-            borderRadius: BorderRadius.circular(AtelierRadius.control),
-            border: Border.all(
-              color: pal.goldMid.withValues(alpha: pal.isDark ? 0.55 : 0.35),
-            ),
-          ),
-          child: Icon(
-            Icons.ios_share_rounded,
-            size: 19,
-            color: pal.onBurgundy,
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                'Master Export',
-                style: AtelierTypography.editorialHeadline(pal, size: 18),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                'Bit-exact 48 kHz DSP parity · saves to device files',
-                style: AtelierTypography.bodyMuted(pal, size: 11.5),
-              ),
-            ],
-          ),
-        ),
-        IconButton(
-          tooltip: 'Close',
-          onPressed: busy ? null : () => Navigator.of(context).pop(),
-          icon: Icon(Icons.close_rounded, color: pal.textSecondary),
-        ),
-      ],
-    );
-  }
-
   Widget _buildDestinationCard(
     AtelierPalette pal,
     ExportDestinationInfo dest,
     bool busy,
   ) {
-    return VelvetCard(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      highlighted: dest.isCustomFolder,
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: pal.recessed,
+        borderRadius: BorderRadius.circular(AtelierRadius.control),
+        border: Border.all(
+          color: dest.isCustomFolder ? pal.cyan.withValues(alpha: 0.5) : pal.hairline,
+        ),
+      ),
       child: Row(
         children: <Widget>[
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: pal.surfaceElevated,
-              borderRadius: BorderRadius.circular(AtelierRadius.chip),
-              border: Border.all(color: pal.borderSubtle),
-            ),
-            child: Icon(
-              dest.isCustomFolder
-                  ? Icons.folder_special_outlined
-                  : Icons.folder_outlined,
-              size: 19,
-              color: pal.goldText,
-            ),
+          Icon(
+            dest.isCustomFolder
+                ? Icons.folder_special_outlined
+                : Icons.folder_outlined,
+            size: 18,
+            color: pal.cyan,
           ),
-          const SizedBox(width: 11),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  dest.isCustomFolder
-                      ? 'Custom save folder'
-                      : 'Public save folder',
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w600,
-                    color: pal.textMuted,
-                  ),
+                  dest.isCustomFolder ? 'SAF Custom Folder' : 'Device Folder',
+                  style: TextStyle(fontSize: 10.0, color: pal.textSecondary),
                 ),
-                const SizedBox(height: 2),
                 Text(
                   dest.displayName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12.5,
+                    fontSize: 12.0,
                     fontWeight: FontWeight.w700,
                     color: pal.textPrimary,
                   ),
@@ -347,78 +313,42 @@ class _StudioExportSheetState extends State<StudioExportSheet> {
                     },
               icon: Icon(
                 Icons.restart_alt_rounded,
-                size: 19,
+                size: 18,
                 color: pal.textSecondary,
               ),
             ),
-          OutlinedButton(
-            onPressed: busy
-                ? null
-                : () {
-                    unawaited(_chooseFolder());
-                  },
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              minimumSize: const Size(0, 36),
-            ),
-            child: const Text(
-              'Choose Folder',
-              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-            ),
+          GoldPillChip(
+            label: 'Choose Folder',
+            selected: false,
+            onTap: () {
+              if (!busy) {
+                unawaited(_chooseFolder());
+              }
+            },
           ),
         ],
       ),
     );
   }
 
-  Widget _buildTargetToggle(AtelierPalette pal, bool busy) {
-    return Row(
-      children: <Widget>[
-        Expanded(
-          child: GoldPillChip(
-            label: 'Lossless MP4 Video',
-            icon: Icons.movie_creation_outlined,
-            selected: _target == _ExportTarget.mp4,
-            onTap: () {
-              if (!busy) {
-                setState(() => _target = _ExportTarget.mp4);
-              }
-            },
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: GoldPillChip(
-            label: '48 kHz Audio WAV',
-            icon: Icons.graphic_eq_rounded,
-            selected: _target == _ExportTarget.wav,
-            onTap: () {
-              if (!busy) {
-                setState(() => _target = _ExportTarget.wav);
-              }
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildWavOptionsCard(AtelierPalette pal, bool busy) {
-    return VelvetCard(
-      padding: const EdgeInsets.all(14),
+  Widget _buildWavOptions(AtelierPalette pal, bool busy) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: pal.recessed,
+        borderRadius: BorderRadius.circular(AtelierRadius.control),
+        border: Border.all(color: pal.hairline),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: <Widget>[
-              Text(
-                'WAV Bit Depth (48 kHz)',
-                style: AtelierTypography.cardTitle(pal),
-              ),
+              Text('48 kHz WAV Bit Depth', style: AtelierTypography.cardTitle(pal)),
               const EditorialStateBadge(
-                label: 'TPDF Dither',
-                tone: EditorialBadgeTone.neutral,
+                label: 'TPDF DITHER',
+                tone: EditorialBadgeTone.active,
               ),
             ],
           ),
@@ -443,68 +373,53 @@ class _StudioExportSheetState extends State<StudioExportSheet> {
                 ),
             ],
           ),
-          const SizedBox(height: 12),
-          Divider(height: 1, color: pal.borderSubtle),
+          const SizedBox(height: 8),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
+            dense: true,
             title: Text(
-              'Stereo Spatial Master',
+              'Stereo Spatial Bounce',
               style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
+                fontSize: 12.0,
+                fontWeight: FontWeight.w600,
                 color: pal.textPrimary,
               ),
-            ),
-            subtitle: Text(
-              'Recommended when Dattorro Reverb or Ping-Pong Echo is active',
-              style: TextStyle(fontSize: 11, color: pal.textSecondary),
             ),
             value: _forceStereo,
-            onChanged: busy
-                ? null
-                : (bool v) {
-                    unawaited(HapticFeedback.selectionClick());
-                    setState(() => _forceStereo = v);
-                  },
+            onChanged: busy ? null : (bool v) => setState(() => _forceStereo = v),
           ),
-          Divider(height: 1, color: pal.borderSubtle),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
+            dense: true,
             title: Text(
-              'Reverb & Echo Tail Ring-Out (+1.5 s)',
+              'Spatial Tail Ring-Out (+1.5 s)',
               style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
+                fontSize: 12.0,
+                fontWeight: FontWeight.w600,
                 color: pal.textPrimary,
               ),
             ),
-            subtitle: Text(
-              'Lets reverb and ducking echo decay cleanly after final word',
-              style: TextStyle(fontSize: 11, color: pal.textSecondary),
-            ),
             value: _includeTail,
-            onChanged: busy
-                ? null
-                : (bool v) {
-                    unawaited(HapticFeedback.selectionClick());
-                    setState(() => _includeTail = v);
-                  },
+            onChanged: busy ? null : (bool v) => setState(() => _includeTail = v),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildMp4OptionsCard(AtelierPalette pal, bool busy) {
+  Widget _buildMp4Options(AtelierPalette pal, bool busy) {
     final MediaProbeInfo? info = widget.controller.sourceMediaInfo;
     final String videoDesc = info != null
-        ? '${info.width}×${info.height} · ${info.videoMime ?? 'video'} · '
-            '${info.isHdr ? 'HDR preserved' : '0% re-encode'}'
-        : 'Original H.264/HEVC/AV1 video copied byte-for-byte';
+        ? '${info.width}×${info.height} · ${info.videoMime ?? 'video'} · 0% re-encode'
+        : 'Original video bitstream copied byte-for-byte';
 
-    return VelvetCard(
-      padding: const EdgeInsets.all(14),
-      highlighted: true,
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: pal.recessed,
+        borderRadius: BorderRadius.circular(AtelierRadius.control),
+        border: Border.all(color: pal.cyan.withValues(alpha: 0.45)),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -517,7 +432,7 @@ class _StudioExportSheetState extends State<StudioExportSheet> {
                 ),
               ),
               const EditorialStateBadge(
-                label: 'Passthrough',
+                label: 'PASSTHROUGH',
                 tone: EditorialBadgeTone.success,
               ),
             ],
@@ -525,31 +440,16 @@ class _StudioExportSheetState extends State<StudioExportSheet> {
           const SizedBox(height: 4),
           Text(
             videoDesc,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              color: pal.goldText,
-            ),
+            style: AtelierTypography.timecode(pal, size: 11.0),
           ),
-          const SizedBox(height: 12),
-          Divider(height: 1, color: pal.borderSubtle),
-          const SizedBox(height: 12),
-          Text(
-            'Mastered Audio Track (48 kHz AAC-LC)',
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w700,
-              color: pal.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: <Widget>[
               for (final int kbps in const <int>[192, 256, 320])
                 GoldPillChip(
-                  label: '$kbps kbps',
+                  label: '$kbps kbps AAC',
                   selected: _mp4BitrateKbps == kbps,
                   onTap: () {
                     if (!busy) {
@@ -572,81 +472,62 @@ class _StudioExportSheetState extends State<StudioExportSheet> {
     VideoRemuxReport? vidRep,
   }) {
     final String stats = wavRep != null
-        ? '${wavRep.realtimeSpeedX.toStringAsFixed(1)}× speed · '
+        ? '${wavRep.realtimeSpeedX.toStringAsFixed(1)}× · '
             'Peak ${wavRep.outputPeakDbfs.toStringAsFixed(2)} dBFS · '
-            'Int. ${wavRep.momentaryLufs.toStringAsFixed(1)} LUFS'
+            '${wavRep.momentaryLufs.toStringAsFixed(1)} LUFS'
         : (vidRep != null
-            ? '${vidRep.videoMime} stream-copied · '
-                '${vidRep.audioCodec} ${vidRep.audioBitrateKbps} kbps · '
-                '${vidRep.elapsedMs.toStringAsFixed(0)} ms'
-            : 'Saved cleanly');
+            ? '${vidRep.videoMime} copied · ${vidRep.audioCodec} ${vidRep.audioBitrateKbps}k'
+            : 'Master saved');
 
-    final String visibleLocation = publicSave != null
-        ? 'Saved to device: ${publicSave.displayLocation}'
-        : localPath;
+    final String location =
+        publicSave != null ? publicSave.displayLocation : localPath;
 
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: pal.successSoft,
-        borderRadius: BorderRadius.circular(AtelierRadius.card),
-        border: Border.all(color: pal.safeEmerald.withValues(alpha: 0.45)),
+        borderRadius: BorderRadius.circular(AtelierRadius.control),
+        border: Border.all(color: pal.safeEmerald.withValues(alpha: 0.5)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Icon(Icons.verified_rounded, color: pal.safeEmerald, size: 18),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text(
-                  stats,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    fontFeatures: AtelierTypography.tabular,
-                    color: pal.safeEmerald,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
           Text(
-            visibleLocation,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              color: pal.textPrimary,
+            stats,
+            style: AtelierTypography.meterValue(
+              pal,
+              size: 11.5,
+              color: pal.safeEmerald,
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 4),
+          Text(
+            location,
+            style: TextStyle(fontSize: 11.0, color: pal.textPrimary),
+          ),
+          const SizedBox(height: 10),
           Row(
             children: <Widget>[
               Expanded(
-                child: FilledButton.icon(
+                child: LiquidGoldButton(
+                  height: 38,
+                  label: _sharing ? 'Opening...' : 'Share File',
+                  icon: Icons.share_rounded,
                   onPressed: _sharing
                       ? null
                       : () {
                           unawaited(_shareExported(localPath));
                         },
-                  icon: const Icon(Icons.share_rounded, size: 16),
-                  label: Text(_sharing ? 'Opening...' : 'Share to Apps'),
                 ),
               ),
               const SizedBox(width: 8),
-              OutlinedButton.icon(
-                onPressed: () {
-                  unawaited(
-                    _copySavedPath(publicSave?.displayLocation ?? localPath),
-                  );
+              GoldPillChip(
+                label: _copiedPath ? 'Copied' : 'Copy Path',
+                icon: _copiedPath ? Icons.check_rounded : Icons.copy_rounded,
+                selected: _copiedPath,
+                onTap: () {
+                  unawaited(_copySavedPath(location));
                 },
-                icon: Icon(
-                  _copiedPath ? Icons.check_rounded : Icons.copy_rounded,
-                  size: 15,
-                ),
-                label: Text(_copiedPath ? 'Copied' : 'Copy'),
               ),
             ],
           ),

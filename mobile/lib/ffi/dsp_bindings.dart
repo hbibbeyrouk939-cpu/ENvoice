@@ -8,14 +8,15 @@ import 'package:ffi/ffi.dart';
 
 const String _kDspAssetId = 'package:atelier_voice/ffi/dsp_bindings.dart';
 
-/// Dolby On-inspired 6 signature style presets (Stage 3).
+/// Signature vocal style presets (Stage 3, including flagship Broadcast Reference).
 enum AtelierStylePreset {
   standard(0, 'Standard'),
   natural(1, 'Natural'),
   thump(2, 'Thump'),
   amped(3, 'Amped'),
   lyric(4, 'Lyric'),
-  deep(5, 'Deep');
+  deep(5, 'Deep'),
+  broadcast(6, 'Broadcast Ref');
 
   const AtelierStylePreset(this.nativeValue, this.displayName);
 
@@ -478,6 +479,12 @@ final class AtelierDspParameters {
     this.echoMix = 0.22,
     this.bypassAll = false,
   });
+
+  /// One-tap flagship Broadcast Reference preset calibrated to the 48 kHz studio profile.
+  static const AtelierDspParameters broadcastReference = AtelierDspParameters(
+    stylePreset: AtelierStylePreset.broadcast,
+    noiseReduction: 0.35,
+  );
 
   final AtelierStylePreset stylePreset;
   final double bassDb;

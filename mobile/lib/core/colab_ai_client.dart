@@ -14,6 +14,8 @@ final class ColabAiJobOptions {
     this.skipDeclick = false,
     this.skipSr = false,
     this.enableApollo = false,
+    this.matchReference = true,
+    this.strictAi = true,
     this.nfe = 128,
     this.tau = 0.5,
     this.lambd = 0.9,
@@ -28,6 +30,8 @@ final class ColabAiJobOptions {
   final bool skipDeclick;
   final bool skipSr;
   final bool enableApollo;
+  final bool matchReference;
+  final bool strictAi;
   final int nfe;
   final double tau;
   final double lambd;
@@ -42,6 +46,8 @@ final class ColabAiJobOptions {
     bool? skipDeclick,
     bool? skipSr,
     bool? enableApollo,
+    bool? matchReference,
+    bool? strictAi,
     int? nfe,
     double? tau,
     double? lambd,
@@ -56,6 +62,8 @@ final class ColabAiJobOptions {
       skipDeclick: skipDeclick ?? this.skipDeclick,
       skipSr: skipSr ?? this.skipSr,
       enableApollo: enableApollo ?? this.enableApollo,
+      matchReference: matchReference ?? this.matchReference,
+      strictAi: strictAi ?? this.strictAi,
       nfe: nfe ?? this.nfe,
       tau: tau ?? this.tau,
       lambd: lambd ?? this.lambd,
@@ -72,11 +80,14 @@ final class ColabAiJobOptions {
         'skip_declick': skipDeclick,
         'skip_sr': skipSr,
         'enable_apollo': enableApollo,
+        'match_reference': matchReference,
+        'strict_ai': strictAi,
         'nfe': nfe,
         'tau': tau,
         'lambd': lambd,
         'consonant_mix': consonantMix,
         'match_alpha': matchAlpha,
+        'reference_match_strength': matchAlpha,
         'target_lufs': targetLufs,
         'true_peak': truePeak,
         'export_subtype': exportSubtype,
@@ -119,45 +130,75 @@ final class ColabJobStatus {
     required this.status,
     required this.currentStage,
     required this.currentStageLabel,
+    required this.activeEngine,
     required this.progressPercent,
     required this.inputFilename,
     required this.referenceFilename,
     required this.completedStages,
+    required this.stageEngines,
     this.error,
   });
 
   factory ColabJobStatus.fromJson(Map<String, Object?> json) {
     final Object? rawStages = json['stages'];
     final Set<String> doneKeys = <String>{};
+    final Map<String, String> engines = <String, String>{};
     if (rawStages is Map<Object?, Object?>) {
-      for (final Object? key in rawStages.keys) {
+      for (final MapEntry<Object?, Object?> entry in rawStages.entries) {
+        final Object? key = entry.key;
+        final Object? val = entry.value;
         if (key is String) {
           doneKeys.add(key);
+          if (val is Map<Object?, Object?> && val['engine'] is String) {
+            engines[key] = val['engine']! as String;
+          }
         }
       }
     }
 
+    final String curStage = (json['current_stage'] as String?) ?? 'queued';
+    final String explicitEngine = (json['active_engine'] as String?) ?? '';
+    final String resolvedEngine = explicitEngine.isNotEmpty
+        ? explicitEngine
+        : (engines[curStage] ?? _defaultEngineName(curStage));
+
     return ColabJobStatus(
       jobId: (json['job_id'] as String?) ?? '',
       status: (json['status'] as String?) ?? 'queued',
-      currentStage: (json['current_stage'] as String?) ?? 'queued',
+      currentStage: curStage,
       currentStageLabel: (json['current_stage_label'] as String?) ?? '',
+      activeEngine: resolvedEngine,
       progressPercent: ((json['progress_percent'] as num?) ?? 0).round(),
       inputFilename: (json['input_filename'] as String?) ?? '',
       referenceFilename: json['reference_filename'] as String?,
       completedStages: doneKeys,
+      stageEngines: engines,
       error: json['error'] as String?,
     );
   }
+
+  static String _defaultEngineName(String stageKey) => switch (stageKey) {
+        'stage0_prep' => 'PreConditioner_48K',
+        'stage1_declick' => 'PaulL_SileroVAD_DeClick',
+        'stage2_se' => 'MossFormer2_SE_48K',
+        'stage3_apollo' => 'Apollo (JusperLee/Apollo)',
+        'stage4_resemble' => 'ResembleEnhance (nfe=128)',
+        'stage5_sr' => 'MossFormer2_SR_48K',
+        'stage6_mastering' => 'BroadcastReferenceMastering_48K_24bit',
+        'done' => 'BroadcastMaster_48K_24bit',
+        _ => 'GPUQueue',
+      };
 
   final String jobId;
   final String status;
   final String currentStage;
   final String currentStageLabel;
+  final String activeEngine;
   final int progressPercent;
   final String inputFilename;
   final String? referenceFilename;
   final Set<String> completedStages;
+  final Map<String, String> stageEngines;
   final String? error;
 
   bool get isCompleted => status == 'completed';
@@ -167,12 +208,6 @@ final class ColabJobStatus {
 }
 
 /// Asynchronous Dio REST client for the ENvoice Colab T4 AI Broadcast Backend.
-///
-/// Follows the tunnel-resilient async job contract:
-///   1. `POST /jobs` (streaming multipart upload -> `202 Accepted` + `job_id`).
-///   2. `GET /jobs/{id}/status` (polled every `poll_interval_sec`, default 5 s).
-///   3. `GET /jobs/{id}/download` (atomic download of 48 kHz mastered WAV).
-///   4. `DELETE /jobs/{id}` (graceful GPU subprocess cancellation).
 final class ColabAiClient {
   ColabAiClient({Dio? dio})
       : _dio = dio ??

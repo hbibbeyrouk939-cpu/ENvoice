@@ -11,8 +11,7 @@ import '../theme/theme_controller.dart';
 import 'editorial_components.dart';
 import 'gold_chrome.dart';
 
-/// Opens Screen 7 — Studio Settings, Dual-Theme Switcher, Colab Tunnel Config
-/// & Native Hardware Diagnostics.
+/// Opens Dark Engineering Studio Hardware Diagnostics & Colab Server Configuration.
 Future<void> showStudioSettingsSheet(
   BuildContext context, {
   required StudioThemeController themeController,
@@ -150,172 +149,127 @@ class _StudioSettingsSheetState extends State<StudioSettingsSheet> {
     final bool audioOk = _audioDiag?.passed ?? false;
     final bool permsOk = _permissions?.allGranted ?? false;
     final bool colabOk = _colabHealth?.healthy ?? false;
-    final String oboeTag = (_dspProbe?.hasOboe ?? false) ? 'Active' : 'Host Sim';
+    final String oboeTag =
+        (_dspProbe?.hasOboe ?? false) ? 'OBOE 1.11.2' : 'HOST SIM';
     final int stCode = _dspProbe?.selfTestCode ?? -1;
-    final String selfTestTag = stCode == 0 ? 'Pass' : 'Fail ($stCode)';
 
     return Container(
       margin: EdgeInsets.only(bottom: bottomInset),
       decoration: BoxDecoration(
-        color: pal.scaffoldBg,
+        color: pal.panel,
         borderRadius: const BorderRadius.vertical(
           top: Radius.circular(AtelierRadius.sheet),
         ),
-        border: Border(
-          top: BorderSide(color: pal.borderStrong, width: 1.0),
-        ),
+        border: Border(top: BorderSide(color: pal.hairlineStrong)),
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.88,
+          maxHeight: MediaQuery.of(context).size.height * 0.86,
         ),
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 10, 18, 28),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               Center(
                 child: Container(
-                  width: 36,
+                  width: 34,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: pal.borderStrong,
+                    color: pal.hairlineStrong,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
               Row(
                 children: <Widget>[
-                  const AtelierBrandMark(size: 38, radius: 9),
-                  const SizedBox(width: 12),
+                  const AtelierBrandMark(size: 32, radius: 9),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
                         Text(
-                          'Settings & Diagnostics',
+                          'System & Audio Diagnostics',
                           style: AtelierTypography.editorialHeadline(
                             pal,
-                            size: 18,
+                            size: 16,
                           ),
                         ),
-                        const SizedBox(height: 2),
                         Text(
-                          '48 kHz Oboe engine · zero-SCO media routing',
-                          style: AtelierTypography.bodyMuted(pal, size: 11.5),
+                          '48 kHz C++20 ABI · Zero-SCO Media Routing',
+                          style: AtelierTypography.timecode(pal, size: 10.5),
                         ),
                       ],
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Close Settings',
                     onPressed: () => Navigator.of(context).pop(),
-                    icon: Icon(Icons.close_rounded, color: pal.textSecondary),
+                    icon: Icon(
+                      Icons.close_rounded,
+                      size: 18,
+                      color: pal.textSecondary,
+                    ),
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
-              VelvetCard(
-                padding: const EdgeInsets.all(14),
-                child: ListenableBuilder(
-                  listenable: widget.themeController,
-                  builder: (BuildContext _, Widget? _) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: <Widget>[
-                            Text(
-                              'Appearance',
-                              style: AtelierTypography.cardTitle(pal),
-                            ),
-                            EditorialStateBadge(
-                              label: pal.isDark
-                                  ? 'Velvet Noir'
-                                  : 'Velvet Editorial',
-                              tone: EditorialBadgeTone.neutral,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          widget.themeController.label,
-                          style: AtelierTypography.bodyMuted(pal, size: 11.5),
-                        ),
-                        const SizedBox(height: 12),
-                        EditorialThemeSelector(
-                          currentMode: widget.themeController.themeMode,
-                          onChanged: (ThemeMode mode) {
-                            unawaited(widget.themeController.setThemeMode(mode));
-                          },
-                        ),
-                      ],
-                    );
-                  },
-                ),
-              ),
               const SizedBox(height: 12),
-              _buildDiagCard(
+              _buildDiagPanel(
                 pal,
-                title: 'Colab T4 AI Backend',
-                statusLabel: _pingingColab
-                    ? 'Pinging'
+                title: 'Colab T4 AI Server',
+                badge: _pingingColab
+                    ? 'PROBING'
                     : (_colabHealth == null
-                        ? 'Standby'
-                        : (colabOk ? 'Online' : 'Offline')),
+                        ? 'STANDBY'
+                        : (colabOk ? 'T4 ONLINE' : 'OFFLINE')),
                 tone: _pingingColab
                     ? EditorialBadgeTone.warning
-                    : (_colabHealth == null
-                        ? EditorialBadgeTone.neutral
-                        : (colabOk
-                            ? EditorialBadgeTone.success
-                            : EditorialBadgeTone.error)),
+                    : (colabOk
+                        ? EditorialBadgeTone.success
+                        : EditorialBadgeTone.neutral),
                 lines: _colabHealth == null
-                    ? const <String>[
-                        'Configure your trycloudflare.com HTTPS tunnel URL.',
-                      ]
+                    ? const <String>['Paste trycloudflare.com HTTPS tunnel URL.']
                     : (_colabHealth!.healthy
                         ? <String>[
-                            'Connected (${_colabHealth!.latencyMs} ms) · '
-                                'GPU: ${_colabHealth!.gpuName ?? 'CPU'}',
-                            'Queue: ${_colabHealth!.queuedJobs} · '
-                                'Poll interval: ${_colabHealth!.pollIntervalSec}s',
+                            'Latency ${_colabHealth!.latencyMs} ms · GPU: ${_colabHealth!.gpuName ?? 'CPU'}',
+                            'Strict AI: ${_colabHealth!.strictAi ? 'ENFORCED' : 'OFF'} · Queue: ${_colabHealth!.queuedJobs}',
                           ]
                         : <String>[
-                            'Unreachable: ${_colabHealth!.errorMessage ?? 'error'}',
+                            'Error: ${_colabHealth!.errorMessage ?? 'unreachable'}',
                           ]),
-                action: Column(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
                     TextField(
                       controller: _urlController,
                       keyboardType: TextInputType.url,
+                      style: AtelierTypography.meterValue(pal, size: 12),
                       decoration: const InputDecoration(
-                        labelText: 'Cloudflare Tunnel HTTPS URL',
+                        labelText: 'Cloudflare HTTPS URL',
                         hintText: 'https://xxxx.trycloudflare.com',
                         isDense: true,
                       ),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     Row(
                       children: <Widget>[
                         SizedBox(
-                          width: 112,
+                          width: 108,
                           child: TextField(
                             controller: _pinController,
                             keyboardType: TextInputType.number,
+                            style: AtelierTypography.meterValue(pal, size: 12),
                             decoration: const InputDecoration(
                               labelText: 'Studio PIN',
                               isDense: true,
                             ),
                           ),
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: LiquidGoldButton(
-                            height: 44,
+                            height: 40,
                             label: 'Save & Ping',
                             icon: Icons.bolt_rounded,
                             onPressed: _pingingColab
@@ -330,81 +284,66 @@ class _StudioSettingsSheetState extends State<StudioSettingsSheet> {
                   ],
                 ),
               ),
-              const SizedBox(height: 12),
-              _buildDiagCard(
+              const SizedBox(height: 10),
+              _buildDiagPanel(
                 pal,
-                title: 'Native C++20 DSP & Oboe 1.11.2',
-                statusLabel: _runningChecks && _dspProbe == null
-                    ? 'Probing'
-                    : (dspOk ? 'Verified' : 'Check'),
-                tone: _runningChecks && _dspProbe == null
-                    ? EditorialBadgeTone.warning
-                    : (dspOk
-                        ? EditorialBadgeTone.success
-                        : EditorialBadgeTone.error),
+                title: 'C++20 Native DSP Engine',
+                badge: dspOk ? 'PASS' : 'CHECK',
+                tone: dspOk
+                    ? EditorialBadgeTone.success
+                    : EditorialBadgeTone.warning,
                 lines: _dspProbe == null
                     ? const <String>['Probing libatelier_dsp.so...']
                     : <String>[
-                        'ABI v${_dspProbe!.abiVersion} · '
-                            '${_dspProbe!.sampleRateHz} Hz · '
-                            'Oboe: $oboeTag',
-                        '8-stage self-test: $selfTestTag',
+                        'ABI v${_dspProbe!.abiVersion} · ${_dspProbe!.sampleRateHz} Hz · $oboeTag',
+                        'Self-Test (Unity + Broadcast + Pause Guard): ${stCode == 0 ? 'PASS (0)' : 'CODE $stCode'}',
                       ],
-                action: OutlinedButton.icon(
+                child: LiquidGoldButton(
+                  height: 38,
+                  secondary: true,
+                  label: 'Re-Run Hardware Probe',
+                  icon: Icons.refresh_rounded,
                   onPressed: _runningChecks
                       ? null
                       : () {
                           unawaited(_runDeviceChecks());
                         },
-                  icon: const Icon(Icons.refresh_rounded, size: 17),
-                  label: const Text('Re-run Device Checks'),
                 ),
               ),
-              const SizedBox(height: 12),
-              _buildDiagCard(
+              const SizedBox(height: 10),
+              _buildDiagPanel(
                 pal,
-                title: 'Android 48 kHz Session',
-                statusLabel: _runningChecks && _audioDiag == null
-                    ? 'Checking'
-                    : (audioOk ? 'Locked' : 'Warning'),
-                tone: _runningChecks && _audioDiag == null
-                    ? EditorialBadgeTone.warning
-                    : (audioOk
-                        ? EditorialBadgeTone.success
-                        : EditorialBadgeTone.warning),
+                title: 'Android Audio Session Routing',
+                badge: audioOk ? 'LOCKED' : 'CHECK',
+                tone: audioOk
+                    ? EditorialBadgeTone.success
+                    : EditorialBadgeTone.warning,
                 lines: _audioDiag == null
-                    ? const <String>['Configuring AudioManager...']
+                    ? const <String>['Checking AudioManager...']
                     : <String>[
-                        'API ${_audioDiag!.apiLevel} · '
-                            '${_audioDiag!.audioModeName} '
-                            '(SCO banned: ${_audioDiag!.scoBanned ? 'Yes' : 'No'})',
-                        'Mic: ${_audioDiag!.preferredInputLabel} · '
-                            'Cascade: ${_audioDiag!.inputPresetCascade.join(' → ')}',
+                        'API ${_audioDiag!.apiLevel} · ${_audioDiag!.audioModeName} · SCO Banned: ${_audioDiag!.scoBanned}',
+                        'Input: ${_audioDiag!.preferredInputLabel} · Cascade: ${_audioDiag!.inputPresetCascade.join('→')}',
                       ],
               ),
-              const SizedBox(height: 12),
-              _buildDiagCard(
+              const SizedBox(height: 10),
+              _buildDiagPanel(
                 pal,
-                title: 'Studio Permissions',
-                statusLabel: _runningChecks && _permissions == null
-                    ? 'Checking'
-                    : (permsOk ? 'Granted' : 'Required'),
-                tone: _runningChecks && _permissions == null
-                    ? EditorialBadgeTone.warning
-                    : (permsOk
-                        ? EditorialBadgeTone.success
-                        : EditorialBadgeTone.warning),
+                title: 'Permissions',
+                badge: permsOk ? 'GRANTED' : 'REQUIRED',
+                tone: permsOk
+                    ? EditorialBadgeTone.success
+                    : EditorialBadgeTone.warning,
                 lines: _permissions == null
                     ? const <String>['Checking runtime permissions...']
                     : <String>[
-                        'Microphone: ${_permissions!.microphoneGranted ? 'Granted' : 'Required'}',
-                        'Notifications: ${_permissions!.notificationsGranted ? 'Granted' : 'Required'}',
+                        'Microphone: ${_permissions!.microphoneGranted ? 'GRANTED' : 'REQUIRED'} · '
+                            'Notifications: ${_permissions!.notificationsGranted ? 'GRANTED' : 'REQUIRED'}',
                       ],
-                action: permsOk
+                child: permsOk
                     ? null
                     : LiquidGoldButton(
-                        height: 44,
-                        label: 'Grant Mic & Notification Access',
+                        height: 38,
+                        label: 'Grant Microphone & Notifications',
                         icon: Icons.mic_none_rounded,
                         onPressed: () {
                           unawaited(_requestPermissions());
@@ -418,16 +357,21 @@ class _StudioSettingsSheetState extends State<StudioSettingsSheet> {
     );
   }
 
-  Widget _buildDiagCard(
+  Widget _buildDiagPanel(
     AtelierPalette pal, {
     required String title,
-    required String statusLabel,
+    required String badge,
     required EditorialBadgeTone tone,
     required List<String> lines,
-    Widget? action,
+    Widget? child,
   }) {
-    return VelvetCard(
-      padding: const EdgeInsets.all(14),
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: pal.recessed,
+        borderRadius: BorderRadius.circular(AtelierRadius.control),
+        border: Border.all(color: pal.hairline),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -436,22 +380,21 @@ class _StudioSettingsSheetState extends State<StudioSettingsSheet> {
               Expanded(
                 child: Text(title, style: AtelierTypography.cardTitle(pal)),
               ),
-              const SizedBox(width: 8),
-              EditorialStateBadge(label: statusLabel, tone: tone),
+              EditorialStateBadge(label: badge, tone: tone),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           for (final String line in lines)
             Padding(
-              padding: const EdgeInsets.only(bottom: 3),
+              padding: const EdgeInsets.only(bottom: 2),
               child: Text(
                 line,
-                style: AtelierTypography.bodyMuted(pal, size: 12),
+                style: AtelierTypography.timecode(pal, size: 11.0),
               ),
             ),
-          if (action != null) ...<Widget>[
+          if (child != null) ...<Widget>[
             const SizedBox(height: 10),
-            action,
+            child,
           ],
         ],
       ),

@@ -1,9 +1,9 @@
 """Stage 3: Conditional Apollo Codec Artifact Restoration (48 kHz).
 
 Measures spectral roll-off above 13.5 kHz to detect bandwidth-starved MP3/AAC/
-WhatsApp clips. When explicitly enabled (or severe codec brickwalling is found),
-runs the Apollo restoration checkpoint if installed, otherwise performs gentle
-harmonic bandwidth pre-conditioning and passes studio-grade audio through intact.
+WhatsApp clips. When explicitly enabled, runs `JusperLee/Apollo` neural codec
+restoration. Under `strict_ai=True` (default), never silently substitutes DSP
+exciters if Apollo fails to import or load.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ def measure_hf_deficit_db(mono: np.ndarray, sr: int, cutoff_hz: float = 13_500.0
 
 
 def _gentle_harmonic_exciter(chunk: np.ndarray, sr: int) -> np.ndarray:
-    """Lightweight codec-dullness sheen rescue when Apollo weights are absent."""
+    """Explicit opt-in only (`--allow-dsp-fallback`) harmonic bandwidth pre-conditioner."""
     sos_src = signal.butter(2, [3500.0, 8000.0], btype="bandpass", fs=sr, output="sos")
     sos_air = signal.butter(2, 9500.0, btype="highpass", fs=sr, output="sos")
     out = np.empty_like(chunk, dtype=np.float32)
@@ -59,6 +59,7 @@ def run_stage3_apollo(
     force_apply: bool = False,
     chunk_sec: float = 15.0,
     overlap_sec: float = 1.5,
+    strict_ai: bool = True,
 ) -> dict[str, Any]:
     audio, sr = read_audio(input_path, target_sr=48_000, mono=False)
     mono = np.mean(audio, axis=1)
@@ -69,11 +70,13 @@ def run_stage3_apollo(
         return {
             "stage": "stage3_apollo",
             "applied": False,
+            "engine": "Apollo_Skipped_CleanSpectrum",
             "reason": "clean_hf_spectrum",
             "hf_deficit_db": round(hf_deficit_db, 2),
         }
 
-    engine = "harmonic_rescue_fallback"
+    engine = "Apollo (JusperLee/Apollo)"
+    device = "cpu"
     try:
         import torch  # type: ignore
         import look2hear.models  # type: ignore
@@ -81,13 +84,11 @@ def run_stage3_apollo(
         model = look2hear.models.BaseModel.from_pretrain("JusperLee/Apollo").eval()
         device = "cuda" if torch.cuda.is_available() else "cpu"
         model = model.to(device)
-        engine = "apollo_pretrained"
 
         def _process_apollo(chunk: np.ndarray) -> np.ndarray:
             cols = []
             with torch.inference_mode():
                 for ch in range(chunk.shape[1]):
-                    # Apollo natively runs at 44.1 kHz -> resample cleanly round-trip
                     g = math.gcd(sr, 44_100)
                     c44 = signal.resample_poly(chunk[:, ch].astype(np.float64), 44_100 // g, sr // g)
                     t_in = torch.from_numpy(c44.astype(np.float32)).unsqueeze(0).unsqueeze(0).to(device)
@@ -105,7 +106,13 @@ def run_stage3_apollo(
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-    except Exception:
+    except Exception as exc:
+        if strict_ai:
+            raise RuntimeError(
+                f"STRICT_AI [Stage 3 Apollo (JusperLee/Apollo)] failed to load or execute: "
+                f"{type(exc).__name__}: {exc}"
+            ) from exc
+        engine = "HarmonicRescue_ExplicitFallback"
         out = process_with_ola(
             audio,
             sr,
@@ -119,6 +126,8 @@ def run_stage3_apollo(
         "stage": "stage3_apollo",
         "applied": True,
         "engine": engine,
+        "device": device,
+        "strict_ai": strict_ai,
         "hf_deficit_db": round(hf_deficit_db, 2),
     }
 
@@ -130,6 +139,7 @@ def main() -> None:
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--chunk-sec", type=float, default=15.0)
     parser.add_argument("--overlap-sec", type=float, default=1.5)
+    parser.add_argument("--allow-dsp-fallback", action="store_true")
     parser.add_argument("--metrics-json", type=Path, default=None)
     args = parser.parse_args()
 
@@ -139,6 +149,7 @@ def main() -> None:
         force_apply=args.force,
         chunk_sec=args.chunk_sec,
         overlap_sec=args.overlap_sec,
+        strict_ai=not args.allow_dsp_fallback,
     )
     if args.metrics_json:
         args.metrics_json.write_text(json.dumps(metrics, indent=2), encoding="utf-8")

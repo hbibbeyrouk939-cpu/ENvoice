@@ -45,6 +45,8 @@ final class ColabHealthSnapshot {
     required this.pollIntervalSec,
     required this.maxUploadMb,
     required this.latencyMs,
+    this.strictAi = true,
+    this.broadcastReferenceReady = true,
     this.errorMessage,
   });
 
@@ -63,13 +65,16 @@ final class ColabHealthSnapshot {
       pollIntervalSec: (json['poll_interval_sec'] as int?) ?? 5,
       maxUploadMb: (json['max_upload_mb'] as int?) ?? 500,
       latencyMs: latencyMs,
+      strictAi: (json['strict_ai'] as bool?) ?? true,
+      broadcastReferenceReady:
+          (json['broadcast_reference_ready'] as bool?) ?? true,
     );
   }
 
   factory ColabHealthSnapshot.error(String message, {int latencyMs = 0}) {
     return ColabHealthSnapshot(
       healthy: false,
-      service: 'atelier-voice-ai',
+      service: 'envoice-ai',
       gpuName: null,
       workerAlive: false,
       activeJobId: null,
@@ -90,6 +95,8 @@ final class ColabHealthSnapshot {
   final int pollIntervalSec;
   final int maxUploadMb;
   final int latencyMs;
+  final bool strictAi;
+  final bool broadcastReferenceReady;
   final String? errorMessage;
 }
 
@@ -106,6 +113,10 @@ final class ColabHealthClient {
             );
 
   static const String _configFilename = 'studio_config.json';
+
+  /// Broadcasts whenever Colab tunnel URL/PIN is updated across Studio or Vault.
+  static final ValueNotifier<int> configRevision = ValueNotifier<int>(0);
+
   final Dio _dio;
 
   /// Normalizes and validates the Cloudflare/ngrok HTTPS tunnel URL.
@@ -157,6 +168,7 @@ final class ColabHealthClient {
     final File file = await _configFile();
     await file.parent.create(recursive: true);
     await file.writeAsString(jsonEncode(config.toJson()), flush: true);
+    configRevision.value++;
   }
 
   Future<ColabHealthSnapshot> pingHealth({

@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
@@ -8,10 +10,10 @@ import '../ffi/dsp_bindings.dart';
 
 /// Categorization of local ENvoice studio assets stored under `envoice_studio/`.
 enum StudioLibraryCategory {
-  recording('Recordings', 'recordings'),
-  aiMaster('AI Masters', 'ai_masters'),
-  exportAudio('WAV Exports', 'exports'),
-  exportVideo('MP4 Exports', 'exports');
+  recording('RAW', 'recordings'),
+  aiMaster('AI MASTER', 'ai_masters'),
+  exportAudio('MASTER', 'exports'),
+  exportVideo('MP4 MASTER', 'exports');
 
   const StudioLibraryCategory(this.label, this.folderName);
 
@@ -21,6 +23,8 @@ enum StudioLibraryCategory {
   bool get isExport =>
       this == StudioLibraryCategory.exportAudio ||
       this == StudioLibraryCategory.exportVideo;
+
+  bool get isMaster => this != StudioLibraryCategory.recording;
 }
 
 /// Immutable descriptor for a local recording, AI master, or exported master.
@@ -35,6 +39,7 @@ final class StudioLibraryEntry {
     this.durationSec,
     this.sampleRate,
     this.numChannels,
+    this.estimatedLufs,
   });
 
   final String path;
@@ -45,13 +50,16 @@ final class StudioLibraryEntry {
   final double? durationSec;
   final int? sampleRate;
   final int? numChannels;
+  final double? estimatedLufs;
 
   String get displayTitle => p.basenameWithoutExtension(filename);
   String get extension => p.extension(filename).toLowerCase();
   bool get isVideo => extension == '.mp4' || extension == '.mov';
+  bool get isMaster => category.isMaster;
+  String get statusPill => isMaster ? 'MASTER' : 'RAW';
 }
 
-/// Manages listing, safe renaming, and deleting of local ENvoice studio files.
+/// Manages listing, fast sampled LUFS estimation, safe renaming, and deleting of local files.
 final class StudioLibraryStore {
   const StudioLibraryStore();
 
@@ -133,12 +141,14 @@ final class StudioLibraryStore {
       double? durSec;
       int? sr;
       int? ch;
+      double? estLufs;
       if (ext == '.wav') {
         try {
           final AtelierWavInfo info = AtelierDspEngine.probeWav(entity.path);
           durSec = info.durationSec;
           sr = info.sampleRate;
           ch = info.numChannels;
+          estLufs = _estimateWavLufsFast(entity, info, stat.size);
         } on Object {
           // Leave audio metadata null if header is partial
         }
@@ -154,8 +164,101 @@ final class StudioLibraryStore {
           durationSec: durSec,
           sampleRate: sr,
           numChannels: ch,
+          estimatedLufs: estLufs,
         ),
       );
+    }
+  }
+
+  /// Fast O(1) strided loudness estimate (< 1.5 ms per file) sampling 8 windows across WAV body.
+  static double? _estimateWavLufsFast(
+    File file,
+    AtelierWavInfo info,
+    int fileSize,
+  ) {
+    final int bps = info.bitsPerSample ~/ 8;
+    if (bps < 2 || bps > 4 || info.totalFrames <= 0 || fileSize <= 128) {
+      return null;
+    }
+    final int blockAlign = bps * math.max(1, info.numChannels);
+    const int headerSkip = 64;
+    final int usableBytes = fileSize - headerSkip;
+    if (usableBytes < blockAlign * 32) {
+      return null;
+    }
+
+    RandomAccessFile? raf;
+    try {
+      raf = file.openSync();
+      const int numWindows = 8;
+      const int framesPerWin = 512;
+      final int winBytes = framesPerWin * blockAlign;
+      final List<double> winPowers = <double>[];
+
+      for (int w = 0; w < numWindows; w++) {
+        final double ratio = (w + 0.5) / numWindows;
+        final int rawOffset = headerSkip + ((usableBytes - winBytes) * ratio).floor();
+        final int alignedOffset =
+            headerSkip + ((math.max(0, rawOffset - headerSkip) ~/ blockAlign) * blockAlign);
+        if (alignedOffset + blockAlign >= fileSize) {
+          continue;
+        }
+        raf.setPositionSync(alignedOffset);
+        final Uint8List buf = raf.readSync(math.min(winBytes, fileSize - alignedOffset));
+        final ByteData bd = ByteData.sublistView(buf);
+        final int nSamples = buf.length ~/ bps;
+        if (nSamples <= 0) {
+          continue;
+        }
+        double sumSq = 0.0;
+        if (info.audioFormat == 3 && bps == 4) {
+          for (int i = 0; i < nSamples; i++) {
+            final double s = bd.getFloat32(i * 4, Endian.little);
+            if (s.isFinite) {
+              sumSq += s * s;
+            }
+          }
+        } else if (bps == 2) {
+          for (int i = 0; i < nSamples; i++) {
+            final double s = bd.getInt16(i * 2, Endian.little) / 32768.0;
+            sumSq += s * s;
+          }
+        } else if (bps == 3) {
+          for (int i = 0; i < nSamples; i++) {
+            final int b0 = buf[i * 3];
+            final int b1 = buf[i * 3 + 1];
+            final int b2 = buf[i * 3 + 2];
+            int v = b0 | (b1 << 8) | (b2 << 16);
+            if ((v & 0x800000) != 0) {
+              v |= -16777216;
+            }
+            final double s = v / 8388608.0;
+            sumSq += s * s;
+          }
+        }
+        final double meanPwr = sumSq / nSamples;
+        if (meanPwr > 1e-9) {
+          winPowers.add(meanPwr);
+        }
+      }
+      if (winPowers.isEmpty) {
+        return null;
+      }
+      double avgPwr = 0.0;
+      for (final double pwr in winPowers) {
+        avgPwr += pwr;
+      }
+      avgPwr /= winPowers.length;
+      final double lufs = -0.691 + 10.0 * (math.log(avgPwr) / math.ln10);
+      return lufs.clamp(-70.0, 0.0);
+    } on Object {
+      return null;
+    } finally {
+      try {
+        raf?.closeSync();
+      } on Object {
+        // Ignore close error
+      }
     }
   }
 
@@ -198,6 +301,7 @@ final class StudioLibraryStore {
       durationSec: entry.durationSec,
       sampleRate: entry.sampleRate,
       numChannels: entry.numChannels,
+      estimatedLufs: entry.estimatedLufs,
     );
   }
 

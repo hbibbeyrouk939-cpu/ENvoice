@@ -4,14 +4,21 @@ Runs Resemble Enhance (`nfe=128`, `tau=0.5`, `lambd=0.9`) inside an isolated GPU
 subprocess with OLA chunking (`24 s / 2 s`) and blends back `consonant_mix`
 (default 15%) of Stage-2's high-frequency band (`> 4.5 kHz`) to guarantee razor-
 sharp Arabic & English fricatives (س، ش، ص، ف، ث، هـ، s, f, th).
+
+STRICT AI MODE (`strict_ai=True` default):
+Never silently falls back to basic saturation filters when Resemble Enhance
+fails to import or execute. Includes a lightweight inference-only `deepspeed`
+import guard so `resemble-enhance --no-deps` runs cleanly on Python 3.13.
 """
 
 from __future__ import annotations
 
 import argparse
 import gc
+import importlib.util
 import json
 import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +32,30 @@ except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from audio_io import read_audio, write_audio
     from stages.ola_utils import process_with_ola
+
+
+def _ensure_deepspeed_inference_shim() -> None:
+    """Provide an inference-only module stub if `deepspeed` is not installed."""
+    if "deepspeed" in sys.modules or importlib.util.find_spec("deepspeed") is not None:
+        return
+
+    stub_mod = types.ModuleType("deepspeed")
+
+    class _StubObj:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        def __call__(self, *args: Any, **kwargs: Any) -> Any:
+            return self
+
+        def __getattr__(self, _name: str) -> Any:
+            return self
+
+    stub_mod.DeepSpeedConfig = _StubObj  # type: ignore[attr-defined]
+    stub_mod.DeepSpeedEngine = _StubObj  # type: ignore[attr-defined]
+    stub_mod.init_distributed = lambda *a, **kw: None  # type: ignore[attr-defined]
+    stub_mod.__getattr__ = lambda _name: _StubObj  # type: ignore[attr-defined]
+    sys.modules["deepspeed"] = stub_mod
 
 
 def apply_consonant_shield(
@@ -48,7 +79,6 @@ def apply_consonant_shield(
     for ch in range(ch_n):
         hi_enh = signal.sosfiltfilt(sos_hp, out[:, ch])
         hi_ref = signal.sosfiltfilt(sos_hp, stage2_ref[:n, ch].astype(np.float64))
-        # Match RMS scale of reference highs so shield never shifts tonal balance
         rms_enh = float(np.sqrt(np.mean(hi_enh * hi_enh))) + 1e-9
         rms_ref = float(np.sqrt(np.mean(hi_ref * hi_ref))) + 1e-9
         scale = float(np.clip(rms_enh / rms_ref, 0.5, 2.0))
@@ -58,7 +88,7 @@ def apply_consonant_shield(
 
 
 def _broadcast_warmth_fallback(chunk: np.ndarray, sr: int) -> np.ndarray:
-    """Gentle studio preamp warmth fallback when Resemble Enhance is not installed."""
+    """Explicit opt-in only (`--allow-dsp-fallback`) studio preamp warmth."""
     sos_lo = signal.butter(2, [75.0, 180.0], btype="bandpass", fs=sr, output="sos")
     out = np.empty_like(chunk, dtype=np.float32)
     for ch in range(chunk.shape[1]):
@@ -80,16 +110,19 @@ def run_stage4_resemble(
     consonant_mix: float = 0.15,
     chunk_sec: float = 24.0,
     overlap_sec: float = 2.0,
+    strict_ai: bool = True,
 ) -> dict[str, Any]:
     audio, sr = read_audio(input_path, target_sr=48_000, mono=False)
-    engine = "fallback_warmth"
+    engine = "ResembleEnhance"
+    device = "cpu"
 
     try:
+        _ensure_deepspeed_inference_shim()
         import torch  # type: ignore
         from resemble_enhance.enhancer.inference import enhance  # type: ignore
 
         device = "cuda" if torch.cuda.is_available() else "cpu"
-        engine = f"resemble_enhance_{device}"
+        engine = f"ResembleEnhance ({device.upper()}, nfe={int(nfe)})"
 
         def _process_resemble(chunk: np.ndarray) -> np.ndarray:
             cols = []
@@ -109,9 +142,9 @@ def run_stage4_resemble(
                     from math import gcd
 
                     g = gcd(int(out_sr), sr)
-                    arr = signal.resample_poly(arr.astype(np.float64), sr // g, int(out_sr) // g).astype(
-                        np.float32
-                    )
+                    arr = signal.resample_poly(
+                        arr.astype(np.float64), sr // g, int(out_sr) // g
+                    ).astype(np.float32)
                 cols.append(arr[: chunk.shape[0]])
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
@@ -123,7 +156,13 @@ def run_stage4_resemble(
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-    except ImportError:
+    except Exception as exc:
+        if strict_ai:
+            raise RuntimeError(
+                f"STRICT_AI [Stage 4 ResembleEnhance] failed to load or execute: "
+                f"{type(exc).__name__}: {exc}"
+            ) from exc
+        engine = "PreampWarmth_ExplicitFallback"
         out = process_with_ola(
             audio,
             sr,
@@ -142,6 +181,8 @@ def run_stage4_resemble(
     return {
         "stage": "stage4_resemble",
         "engine": engine,
+        "device": device,
+        "strict_ai": strict_ai,
         "nfe": int(nfe),
         "tau": float(tau),
         "lambd": float(lambd),
@@ -161,6 +202,7 @@ def main() -> None:
     parser.add_argument("--consonant-mix", type=float, default=0.15)
     parser.add_argument("--chunk-sec", type=float, default=24.0)
     parser.add_argument("--overlap-sec", type=float, default=2.0)
+    parser.add_argument("--allow-dsp-fallback", action="store_true")
     parser.add_argument("--metrics-json", type=Path, default=None)
     args = parser.parse_args()
 
@@ -174,6 +216,7 @@ def main() -> None:
         consonant_mix=args.consonant_mix,
         chunk_sec=args.chunk_sec,
         overlap_sec=args.overlap_sec,
+        strict_ai=not args.allow_dsp_fallback,
     )
     if args.metrics_json:
         args.metrics_json.write_text(json.dumps(metrics, indent=2), encoding="utf-8")

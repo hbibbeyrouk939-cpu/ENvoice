@@ -3,17 +3,17 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/colab_health_client.dart';
 import '../core/studio_audio_controller.dart';
 import '../core/studio_library_store.dart';
 import '../core/studio_storage_bridge.dart';
 import '../theme/atelier_theme.dart';
-import '../theme/editorial_assets.dart';
 import 'editorial_components.dart';
 import 'gold_chrome.dart';
 
 enum _LibraryFilter {
   all('All'),
-  recordings('Recordings'),
+  recordings('RAW'),
   aiMasters('AI Masters'),
   exports('Exports');
 
@@ -21,11 +21,12 @@ enum _LibraryFilter {
   final String label;
 }
 
-/// Screen 6 — Local Studio Vault / Library.
-///
-/// Displays local recordings, Colab T4 AI masters, and exported WAV/MP4 files
-/// in the VELVET EDITORIAL / VELVET NOIR visual language with custom folder
-/// controls, one-tap public saving, native sharing, safe rename, and delete.
+/// Tab 3 — VAULT (Dark Engineering Studio):
+///   - Compact top status bar showing Colab AI Server status (`T4 Online` / `Offline`)
+///     with one-tap URL / PIN configuration drawer.
+///   - Public SAF / MediaStore export folder bar (`Download/ENvoice` or custom folder).
+///   - Clean technical list of takes showing tabular Duration, LUFS, and Status Pill
+///     (`RAW` / `MASTER`) with one-tap Open in Studio, Save, Share, Rename, and Delete.
 class StudioLibraryTab extends StatefulWidget {
   const StudioLibraryTab({
     required this.controller,
@@ -42,6 +43,12 @@ class StudioLibraryTab extends StatefulWidget {
 
 class _StudioLibraryTabState extends State<StudioLibraryTab> {
   final StudioLibraryStore _store = const StudioLibraryStore();
+  final ColabHealthClient _colabClient = ColabHealthClient();
+  final TextEditingController _urlCtrl = TextEditingController();
+  final TextEditingController _pinCtrl = TextEditingController(
+    text: StudioConnectionConfig.defaultStudioPin,
+  );
+
   List<StudioLibraryEntry> _entries = const <StudioLibraryEntry>[];
   _LibraryFilter _filter = _LibraryFilter.all;
   bool _loading = true;
@@ -49,17 +56,27 @@ class _StudioLibraryTabState extends State<StudioLibraryTab> {
   String? _statusMessage;
   bool _statusIsError = false;
 
+  ColabHealthSnapshot? _colabHealth;
+  bool _pingingColab = false;
+  bool _showColabDrawer = false;
+
   @override
   void initState() {
     super.initState();
     _lastSeenRevision = widget.controller.libraryRevision;
     widget.controller.addListener(_onControllerChanged);
+    ColabHealthClient.configRevision.addListener(_onColabConfigChanged);
     unawaited(_refresh());
+    unawaited(_loadAndPingColab());
   }
 
   @override
   void dispose() {
     widget.controller.removeListener(_onControllerChanged);
+    ColabHealthClient.configRevision.removeListener(_onColabConfigChanged);
+    _urlCtrl.dispose();
+    _pinCtrl.dispose();
+    _colabClient.dispose();
     super.dispose();
   }
 
@@ -68,6 +85,69 @@ class _StudioLibraryTabState extends State<StudioLibraryTab> {
       _lastSeenRevision = widget.controller.libraryRevision;
       unawaited(_refresh());
     }
+  }
+
+  void _onColabConfigChanged() {
+    if (!_pingingColab) {
+      unawaited(_loadAndPingColab());
+    }
+  }
+
+  Future<void> _loadAndPingColab() async {
+    final StudioConnectionConfig cfg = await _colabClient.loadConfig();
+    if (!mounted) {
+      return;
+    }
+    _urlCtrl.text = cfg.baseUrl;
+    _pinCtrl.text = cfg.studioPin;
+    if (cfg.baseUrl.trim().isEmpty) {
+      setState(() {
+        _colabHealth = null;
+      });
+      return;
+    }
+    setState(() {
+      _pingingColab = true;
+    });
+    final ColabHealthSnapshot snap = await _colabClient.pingHealth(
+      rawUrl: cfg.baseUrl,
+      studioPin: cfg.studioPin,
+    );
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _colabHealth = snap;
+      _pingingColab = false;
+    });
+  }
+
+  Future<void> _saveAndPingColab() async {
+    await HapticFeedback.lightImpact();
+    final String url = _urlCtrl.text.trim();
+    final String pin = _pinCtrl.text.trim().isEmpty
+        ? StudioConnectionConfig.defaultStudioPin
+        : _pinCtrl.text.trim();
+    setState(() {
+      _pingingColab = true;
+    });
+    await _colabClient.saveConfig(
+      StudioConnectionConfig(baseUrl: url, studioPin: pin),
+    );
+    final ColabHealthSnapshot snap = await _colabClient.pingHealth(
+      rawUrl: url,
+      studioPin: pin,
+    );
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _colabHealth = snap;
+      _pingingColab = false;
+      if (snap.healthy) {
+        _showColabDrawer = false;
+      }
+    });
   }
 
   Future<void> _refresh() async {
@@ -114,7 +194,7 @@ class _StudioLibraryTabState extends State<StudioLibraryTab> {
   Future<void> _saveEntryToDevice(StudioLibraryEntry entry) async {
     await HapticFeedback.lightImpact();
     setState(() {
-      _statusMessage = 'Saving ${entry.filename} to device folder...';
+      _statusMessage = 'Saving ${entry.filename}...';
       _statusIsError = false;
     });
     final SavedPublicFileReport? rep = await widget.controller.saveFileToDevice(
@@ -165,7 +245,7 @@ class _StudioLibraryTabState extends State<StudioLibraryTab> {
     }
     if (picked != null) {
       setState(() {
-        _statusMessage = 'Save folder set to ${picked.displayName}';
+        _statusMessage = 'Export folder: ${picked.displayName}';
         _statusIsError = false;
       });
     }
@@ -179,7 +259,7 @@ class _StudioLibraryTabState extends State<StudioLibraryTab> {
     }
     setState(() {
       _statusMessage =
-          'Save folder reset to ${widget.controller.exportDestination.displayName}';
+          'Reset to ${widget.controller.exportDestination.displayName}';
       _statusIsError = false;
     });
   }
@@ -193,20 +273,20 @@ class _StudioLibraryTabState extends State<StudioLibraryTab> {
       builder: (BuildContext ctx) {
         final AtelierPalette pal = ctx.atelier;
         return AlertDialog(
-          backgroundColor: pal.surface,
+          backgroundColor: pal.panel,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AtelierRadius.card),
-            side: BorderSide(color: pal.borderStrong),
+            side: BorderSide(color: pal.hairlineStrong),
           ),
           title: Text(
             'Rename Take',
-            style: AtelierTypography.editorialHeadline(pal, size: 17),
+            style: AtelierTypography.editorialHeadline(pal, size: 16),
           ),
           content: TextField(
             controller: textCtrl,
             autofocus: true,
             decoration: const InputDecoration(
-              labelText: 'New file name',
+              labelText: 'File name',
               isDense: true,
             ),
           ),
@@ -260,18 +340,18 @@ class _StudioLibraryTabState extends State<StudioLibraryTab> {
       builder: (BuildContext ctx) {
         final AtelierPalette pal = ctx.atelier;
         return AlertDialog(
-          backgroundColor: pal.surface,
+          backgroundColor: pal.panel,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AtelierRadius.card),
-            side: BorderSide(color: pal.recordCrimson.withValues(alpha: 0.6)),
+            side: BorderSide(color: pal.recordRed.withValues(alpha: 0.6)),
           ),
           title: Text(
-            'Delete File',
-            style: AtelierTypography.editorialHeadline(pal, size: 17),
+            'Delete Take',
+            style: AtelierTypography.editorialHeadline(pal, size: 16),
           ),
           content: Text(
-            'Permanently remove "${entry.filename}" from the ENvoice vault?',
-            style: AtelierTypography.bodyMuted(pal, size: 13),
+            'Permanently delete "${entry.filename}" from local storage?',
+            style: AtelierTypography.bodyMuted(pal, size: 12.5),
           ),
           actions: <Widget>[
             TextButton(
@@ -280,7 +360,7 @@ class _StudioLibraryTabState extends State<StudioLibraryTab> {
             ),
             FilledButton(
               style: FilledButton.styleFrom(
-                backgroundColor: pal.recordCrimson,
+                backgroundColor: pal.recordRed,
                 foregroundColor: const Color(0xFFFFFFFF),
               ),
               onPressed: () => Navigator.of(ctx).pop(true),
@@ -315,33 +395,41 @@ class _StudioLibraryTabState extends State<StudioLibraryTab> {
     final ExportDestinationInfo dest = widget.controller.exportDestination;
 
     return RefreshIndicator(
-      color: pal.crimsonAccent,
-      backgroundColor: pal.surface,
-      onRefresh: _refresh,
+      color: pal.cyan,
+      backgroundColor: pal.panel,
+      onRefresh: () async {
+        await _refresh();
+        await _loadAndPingColab();
+      },
       child: ListView(
-        key: const PageStorageKey<String>('studio_library_scroll'),
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+        key: const PageStorageKey<String>('studio_vault_scroll'),
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 28),
         children: <Widget>[
+          _buildColabTopStatusBar(pal),
+          const SizedBox(height: 10),
+          _buildExportFolderBar(pal, dest),
+          const SizedBox(height: 12),
           Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
             children: <Widget>[
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      'Studio Vault',
-                      style: AtelierTypography.editorialHeadline(pal, size: 20),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${_entries.length} local ${_entries.length == 1 ? 'file' : 'files'} stored on device',
-                      style: AtelierTypography.bodyMuted(pal, size: 12),
-                    ),
-                  ],
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: <Widget>[
+                      for (final _LibraryFilter f
+                          in _LibraryFilter.values) ...<Widget>[
+                        GoldPillChip(
+                          label: f.label,
+                          selected: _filter == f,
+                          onTap: () => setState(() => _filter = f),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                    ],
+                  ),
                 ),
               ),
-              IconButton.outlined(
+              IconButton(
                 tooltip: 'Refresh Vault',
                 onPressed: _loading
                     ? null
@@ -350,231 +438,273 @@ class _StudioLibraryTabState extends State<StudioLibraryTab> {
                       },
                 icon: Icon(
                   Icons.refresh_rounded,
-                  size: 19,
-                  color: pal.textPrimary,
+                  size: 18,
+                  color: pal.textSecondary,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          VelvetCard(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-            highlighted: dest.isCustomFolder,
-            child: Row(
-              children: <Widget>[
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: pal.surfaceElevated,
-                    borderRadius: BorderRadius.circular(AtelierRadius.chip),
-                    border: Border.all(color: pal.borderSubtle),
-                  ),
-                  child: Icon(
-                    dest.isCustomFolder
-                        ? Icons.folder_special_outlined
-                        : Icons.folder_outlined,
-                    size: 18,
-                    color: pal.goldText,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        dest.isCustomFolder
-                            ? 'Custom save folder'
-                            : 'Public save folder',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w600,
-                          color: pal.textMuted,
-                        ),
-                      ),
-                      const SizedBox(height: 1),
-                      Text(
-                        dest.displayName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: pal.textPrimary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (dest.isCustomFolder)
-                  IconButton(
-                    tooltip: 'Reset to Download/ENvoice',
-                    onPressed: () {
-                      unawaited(_resetExportFolder());
-                    },
-                    icon: Icon(
-                      Icons.restart_alt_rounded,
-                      size: 18,
-                      color: pal.textSecondary,
-                    ),
-                  ),
-                OutlinedButton(
-                  onPressed: () {
-                    unawaited(_chooseExportFolder());
-                  },
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    minimumSize: const Size(0, 36),
-                  ),
-                  child: const Text(
-                    'Choose',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: <Widget>[
-                for (final _LibraryFilter f in _LibraryFilter.values) ...<Widget>[
-                  GoldPillChip(
-                    label: f.label,
-                    selected: _filter == f,
-                    onTap: () => setState(() => _filter = f),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-              ],
-            ),
-          ),
           if (_statusMessage != null) ...<Widget>[
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-              decoration: BoxDecoration(
-                color: _statusIsError ? pal.dangerSoft : pal.successSoft,
-                borderRadius: BorderRadius.circular(AtelierRadius.control),
-                border: Border.all(
-                  color: (_statusIsError ? pal.recordCrimson : pal.safeEmerald)
-                      .withValues(alpha: 0.40),
-                ),
-              ),
-              child: Row(
-                children: <Widget>[
-                  Icon(
-                    _statusIsError
-                        ? Icons.error_outline_rounded
-                        : Icons.check_circle_outline_rounded,
-                    size: 16,
-                    color: _statusIsError ? pal.recordCrimson : pal.safeEmerald,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _statusMessage!,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: pal.textPrimary,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(
-                      minWidth: 28,
-                      minHeight: 28,
-                    ),
-                    onPressed: () {
-                      setState(() {
-                        _statusMessage = null;
-                      });
-                    },
-                    icon: Icon(
-                      Icons.close_rounded,
-                      size: 15,
-                      color: pal.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            const SizedBox(height: 8),
+            _buildStatusStrip(pal),
           ],
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
           if (_loading)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 48),
               child: Center(
-                child: CircularProgressIndicator(color: pal.crimsonAccent),
+                child: CircularProgressIndicator(color: pal.cyan),
               ),
             )
           else if (visible.isEmpty)
-            _buildEmptyState(pal)
+            _buildEmptyVault(pal)
           else
             for (final StudioLibraryEntry item in visible) ...<Widget>[
-              _buildEntryCard(pal, item),
-              const SizedBox(height: 10),
+              _buildTechnicalTakeRow(pal, item),
+              const SizedBox(height: 8),
             ],
         ],
       ),
     );
   }
 
-  Widget _buildEmptyState(AtelierPalette pal) {
+  Widget _buildColabTopStatusBar(AtelierPalette pal) {
+    final bool online = _colabHealth?.healthy ?? false;
+    final String statusText = _pingingColab
+        ? 'PROBING T4...'
+        : (online
+            ? 'T4 ONLINE · ${_colabHealth!.latencyMs} ms'
+            : 'T4 OFFLINE');
+
     return VelvetCard(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      padding: const EdgeInsets.all(12),
+      highlighted: online,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          const EditorialFeatureThumbnail(
-            asset: EditorialAsset.stageCondenser,
-            width: 112,
-            height: 82,
-            radius: AtelierRadius.control,
+          Row(
+            children: <Widget>[
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: _pingingColab
+                      ? pal.warningAmber
+                      : (online ? pal.safeEmerald : pal.recordRed),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      'Colab AI Server · $statusText',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AtelierTypography.meterValue(pal, size: 11.5),
+                    ),
+                    Text(
+                      online
+                          ? (_colabHealth!.gpuName ?? 'CUDA GPU Ready')
+                          : (_urlCtrl.text.trim().isEmpty
+                              ? 'Tap Configure to link trycloudflare.com tunnel'
+                              : (_colabHealth?.errorMessage ??
+                                  'Tunnel unreachable')),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: pal.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              GoldPillChip(
+                label: _showColabDrawer ? 'Close' : 'URL / PIN',
+                icon: Icons.lan_outlined,
+                selected: _showColabDrawer,
+                onTap: () {
+                  setState(() {
+                    _showColabDrawer = !_showColabDrawer;
+                  });
+                },
+              ),
+            ],
           ),
-          const SizedBox(height: 14),
-          Text(
-            'No files in ${_filter.label.toLowerCase()} yet',
-            style: AtelierTypography.editorialHeadline(pal, size: 16),
+          if (_showColabDrawer) ...<Widget>[
+            const SizedBox(height: 10),
+            Divider(height: 1, color: pal.hairline),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _urlCtrl,
+              keyboardType: TextInputType.url,
+              style: AtelierTypography.meterValue(pal, size: 12),
+              decoration: const InputDecoration(
+                labelText: 'Cloudflare HTTPS Tunnel URL',
+                hintText: 'https://xxxx.trycloudflare.com',
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: <Widget>[
+                SizedBox(
+                  width: 108,
+                  child: TextField(
+                    controller: _pinCtrl,
+                    keyboardType: TextInputType.number,
+                    style: AtelierTypography.meterValue(pal, size: 12),
+                    decoration: const InputDecoration(
+                      labelText: 'PIN',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: LiquidGoldButton(
+                    height: 40,
+                    label: _pingingColab ? 'Connecting...' : 'Save & Ping T4',
+                    icon: Icons.bolt_rounded,
+                    onPressed: _pingingColab
+                        ? null
+                        : () {
+                            unawaited(_saveAndPingColab());
+                          },
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildExportFolderBar(AtelierPalette pal, ExportDestinationInfo dest) {
+    return VelvetCard(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      child: Row(
+        children: <Widget>[
+          Icon(
+            dest.isCustomFolder
+                ? Icons.folder_special_outlined
+                : Icons.folder_outlined,
+            size: 17,
+            color: pal.cyan,
           ),
-          const SizedBox(height: 4),
-          Text(
-            'Capture at 48 kHz or import an audio or MP4 clip from the Studio tab.',
-            textAlign: TextAlign.center,
-            style: AtelierTypography.bodyMuted(pal, size: 12),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Export: ${dest.displayName}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: pal.textPrimary,
+              ),
+            ),
           ),
-          const SizedBox(height: 16),
-          LiquidGoldButton(
-            label: 'Open Studio Stage',
-            icon: Icons.mic_none_rounded,
-            onPressed: widget.onOpenedInStudio,
+          if (dest.isCustomFolder)
+            IconButton(
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+              tooltip: 'Reset to Download/ENvoice',
+              onPressed: () {
+                unawaited(_resetExportFolder());
+              },
+              icon: Icon(
+                Icons.restart_alt_rounded,
+                size: 16,
+                color: pal.textSecondary,
+              ),
+            ),
+          GoldPillChip(
+            label: 'Folder',
+            selected: false,
+            onTap: () {
+              unawaited(_chooseExportFolder());
+            },
           ),
         ],
       ),
     );
   }
 
-  Widget _buildEntryCard(AtelierPalette pal, StudioLibraryEntry item) {
-    final bool isActive = widget.controller.activeWavPath == item.path;
-    final IconData icon = switch (item.category) {
-      StudioLibraryCategory.recording => Icons.mic_none_rounded,
-      StudioLibraryCategory.aiMaster => Icons.auto_fix_high_rounded,
-      StudioLibraryCategory.exportAudio => Icons.graphic_eq_rounded,
-      StudioLibraryCategory.exportVideo => Icons.movie_creation_outlined,
-    };
+  Widget _buildStatusStrip(AtelierPalette pal) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: _statusIsError ? pal.dangerSoft : pal.successSoft,
+        borderRadius: BorderRadius.circular(AtelierRadius.chip),
+        border: Border.all(
+          color: (_statusIsError ? pal.recordRed : pal.safeEmerald)
+              .withValues(alpha: 0.5),
+        ),
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(
+            _statusIsError
+                ? Icons.error_outline_rounded
+                : Icons.check_circle_outline_rounded,
+            size: 15,
+            color: _statusIsError ? pal.recordRed : pal.safeEmerald,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _statusMessage!,
+              style: TextStyle(fontSize: 11.5, color: pal.textPrimary),
+            ),
+          ),
+          GestureDetector(
+            onTap: () => setState(() => _statusMessage = null),
+            child: Icon(Icons.close_rounded, size: 15, color: pal.textSecondary),
+          ),
+        ],
+      ),
+    );
+  }
 
-    final List<String> metaParts = <String>[
-      item.category.label,
-      if (item.durationSec != null) _fmtDur(item.durationSec!),
-      _fmtSize(item.sizeBytes),
-      _fmtDate(item.modifiedAt),
-    ];
+  Widget _buildEmptyVault(AtelierPalette pal) {
+    return VelvetCard(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+      child: Column(
+        children: <Widget>[
+          Icon(
+            Icons.library_music_outlined,
+            size: 28,
+            color: pal.textSecondary,
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'No takes in ${_filter.label}',
+            style: AtelierTypography.cardTitle(pal),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Record uncompressed 48 kHz audio or import media in Capture.',
+            textAlign: TextAlign.center,
+            style: AtelierTypography.bodyMuted(pal, size: 11.5),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTechnicalTakeRow(AtelierPalette pal, StudioLibraryEntry item) {
+    final bool isActive = widget.controller.activeWavPath == item.path;
+    final String durText =
+        item.durationSec != null ? _fmtDur(item.durationSec!) : '--:--';
+    final String lufsText = item.estimatedLufs != null
+        ? '${item.estimatedLufs!.toStringAsFixed(1)} LUFS'
+        : (item.isVideo ? 'MP4' : '48 kHz');
 
     return VelvetCard(
       highlighted: isActive,
@@ -587,22 +717,26 @@ class _StudioLibraryTabState extends State<StudioLibraryTab> {
         child: Row(
           children: <Widget>[
             Container(
-              width: 42,
-              height: 42,
+              width: 36,
+              height: 36,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(AtelierRadius.control),
-                color: isActive ? pal.crimsonAccent : pal.surfaceElevated,
+                color: isActive ? pal.cyanSoft : pal.tactile,
+                borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: isActive ? pal.goldMid : pal.borderSubtle,
+                  color: isActive ? pal.cyan : pal.hairline,
                 ),
               ),
               child: Icon(
-                icon,
-                size: 20,
-                color: isActive ? pal.onBurgundy : pal.goldText,
+                item.isVideo
+                    ? Icons.movie_creation_outlined
+                    : (item.isMaster
+                        ? Icons.graphic_eq_rounded
+                        : Icons.mic_none_rounded),
+                size: 18,
+                color: isActive || item.isMaster ? pal.cyan : pal.textSecondary,
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 10),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -617,42 +751,45 @@ class _StudioLibraryTabState extends State<StudioLibraryTab> {
                           style: AtelierTypography.cardTitle(pal),
                         ),
                       ),
-                      if (isActive) ...<Widget>[
-                        const SizedBox(width: 6),
-                        const EditorialStateBadge(
-                          label: 'Loaded',
-                          tone: EditorialBadgeTone.active,
-                        ),
-                      ],
+                      const SizedBox(width: 6),
+                      EditorialStateBadge(
+                        label: item.statusPill,
+                        tone: item.isMaster
+                            ? EditorialBadgeTone.active
+                            : EditorialBadgeTone.neutral,
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 4),
                   Text(
-                    metaParts.join(' · '),
+                    '$durText  ·  $lufsText  ·  ${_fmtSize(item.sizeBytes)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AtelierTypography.timecode(pal, size: 11),
+                    style: AtelierTypography.timecode(pal, size: 11.0),
                   ),
                 ],
               ),
             ),
             IconButton(
-              tooltip: 'Share to Apps',
+              tooltip: 'Share',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
               onPressed: () {
                 unawaited(_shareEntry(item));
               },
-              icon: Icon(
-                Icons.share_outlined,
-                size: 19,
-                color: pal.isDark ? pal.goldMid : pal.crimsonAccent,
-              ),
+              icon: Icon(Icons.share_outlined, size: 17, color: pal.cyan),
             ),
             PopupMenuButton<String>(
-              icon: Icon(Icons.more_vert_rounded, color: pal.textSecondary),
-              color: pal.surface,
+              padding: EdgeInsets.zero,
+              icon: Icon(
+                Icons.more_vert_rounded,
+                size: 18,
+                color: pal.textSecondary,
+              ),
+              color: pal.panel,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(AtelierRadius.control),
-                side: BorderSide(color: pal.borderSubtle),
+                side: BorderSide(color: pal.hairlineStrong),
               ),
               onSelected: (String action) {
                 if (action == 'open') {
@@ -689,7 +826,7 @@ class _StudioLibraryTabState extends State<StudioLibraryTab> {
                   child: Text(
                     'Delete',
                     style: TextStyle(
-                      color: pal.recordCrimson,
+                      color: pal.recordRed,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -714,10 +851,5 @@ class _StudioLibraryTabState extends State<StudioLibraryTab> {
       return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
     }
     return '${(bytes / 1024).round()} KB';
-  }
-
-  static String _fmtDate(DateTime dt) {
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${two(dt.day)}/${two(dt.month)} ${two(dt.hour)}:${two(dt.minute)}';
   }
 }

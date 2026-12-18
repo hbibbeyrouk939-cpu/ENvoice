@@ -3,19 +3,18 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:path/path.dart' as p;
+import 'package:path/path.dart' as path_pkg;
 
 import '../core/colab_ai_client.dart';
 import '../core/colab_health_client.dart';
 import '../core/studio_audio_controller.dart';
 import '../core/studio_media_picker.dart';
 import '../theme/atelier_theme.dart';
-import '../theme/editorial_assets.dart';
 import 'editorial_components.dart';
 import 'gold_chrome.dart';
 import 'studio_gold_slider.dart';
 
-/// Opens Screen 8 — Colab T4 6-Stage AI Broadcast Restoration sheet.
+/// Opens the AI Broadcast Restoration panel inside a modal bottom sheet if requested.
 Future<void> showAiRestorationSheet(
   BuildContext context, {
   required StudioAudioController controller,
@@ -25,8 +24,29 @@ Future<void> showAiRestorationSheet(
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
-    builder: (BuildContext _) {
-      return AiRestorationSheet(controller: controller);
+    builder: (BuildContext ctx) {
+      final AtelierPalette pal = ctx.atelier;
+      return Container(
+        padding: EdgeInsets.only(
+          left: 16,
+          right: 16,
+          top: 12,
+          bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+        ),
+        decoration: BoxDecoration(
+          color: pal.panel,
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(AtelierRadius.sheet),
+          ),
+          border: Border(top: BorderSide(color: pal.hairlineStrong)),
+        ),
+        child: SingleChildScrollView(
+          child: AiRestorationSheet(
+            controller: controller,
+            embedded: false,
+          ),
+        ),
+      );
     },
   );
 }
@@ -40,13 +60,16 @@ enum _AiRunPhase {
   failed,
 }
 
+/// Inline & modal AI Broadcast Restoration + Broadcast Reference Matching panel.
 class AiRestorationSheet extends StatefulWidget {
   const AiRestorationSheet({
     required this.controller,
+    this.embedded = true,
     super.key,
   });
 
   final StudioAudioController controller;
+  final bool embedded;
 
   @override
   State<AiRestorationSheet> createState() => _AiRestorationSheetState();
@@ -55,12 +78,16 @@ class AiRestorationSheet extends StatefulWidget {
 class _AiRestorationSheetState extends State<AiRestorationSheet> {
   static const List<(String, String, String)> _pipelineStages =
       <(String, String, String)>[
-    ('stage1_declick', '1. Surgical De-Click', 'Paul-L + Silero VAD + De-Plosive'),
-    ('stage2_se', '2. Spectral Cleaning', 'MossFormer2_SE_48K'),
-    ('stage3_apollo', '3. Codec Rescue', 'Conditional Apollo Restoration'),
-    ('stage4_resemble', '4. Studio Mic Warmth', 'Resemble Enhance (nfe=128)'),
-    ('stage5_sr', '5. 48 kHz Air Restore', 'MossFormer2_SR_48K'),
-    ('stage6_mastering', '6. Broadcast Mastering', 'VAD Reference Match & -16 LUFS'),
+    ('stage1_declick', 'Stage 1 · De-Click & Plosive', 'PaulL_SileroVAD_DeClick'),
+    ('stage2_se', 'Stage 2 · Spectral Denoise', 'MossFormer2_SE_48K'),
+    ('stage3_apollo', 'Stage 3 · Codec Rescue', 'Apollo (JusperLee/Apollo)'),
+    ('stage4_resemble', 'Stage 4 · Condenser Warmth', 'ResembleEnhance (nfe=128)'),
+    ('stage5_sr', 'Stage 5 · 48 kHz Air Restore', 'MossFormer2_SR_48K'),
+    (
+      'stage6_mastering',
+      'Stage 6 · Reference LTAS & Master',
+      'BroadcastReferenceMastering_48K_24bit',
+    ),
   ];
 
   final ColabHealthClient _healthClient = ColabHealthClient();
@@ -88,12 +115,14 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
   @override
   void initState() {
     super.initState();
+    ColabHealthClient.configRevision.addListener(_onExternalConfigChanged);
     unawaited(_loadAndCheckServer());
   }
 
   @override
   void dispose() {
-    _cancelToken?.cancel('sheet_disposed');
+    ColabHealthClient.configRevision.removeListener(_onExternalConfigChanged);
+    _cancelToken?.cancel('panel_disposed');
     _urlController.dispose();
     _pinController.dispose();
     _healthClient.dispose();
@@ -101,10 +130,19 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
     super.dispose();
   }
 
+  void _onExternalConfigChanged() {
+    if (!_isRunning) {
+      unawaited(_loadAndCheckServer());
+    }
+  }
+
   bool get _isRunning =>
       _phase == _AiRunPhase.uploading ||
       _phase == _AiRunPhase.polling ||
       _phase == _AiRunPhase.downloading;
+
+  bool get _declickAndAirEnabled =>
+      !_options.skipDeclick && !_options.skipSr;
 
   Future<void> _loadAndCheckServer() async {
     final StudioConnectionConfig saved = await _healthClient.loadConfig();
@@ -115,14 +153,14 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
     _pinController.text = saved.studioPin;
     if (saved.baseUrl.isEmpty) {
       setState(() {
-        _showConnectionEditor = true;
+        _health = null;
       });
       return;
     }
-    await _pingServer();
+    await _pingServer(persist: false);
   }
 
-  Future<void> _pingServer() async {
+  Future<void> _pingServer({bool persist = true}) async {
     setState(() {
       _checkingHealth = true;
       _errorText = null;
@@ -132,9 +170,11 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
         ? StudioConnectionConfig.defaultStudioPin
         : _pinController.text.trim();
 
-    await _healthClient.saveConfig(
-      StudioConnectionConfig(baseUrl: url, studioPin: pin),
-    );
+    if (persist) {
+      await _healthClient.saveConfig(
+        StudioConnectionConfig(baseUrl: url, studioPin: pin),
+      );
+    }
     final ColabHealthSnapshot snap = await _healthClient.pingHealth(
       rawUrl: url,
       studioPin: pin,
@@ -171,6 +211,7 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
       }
       setState(() {
         _referencePath = path;
+        _options = _options.copyWith(matchReference: true);
       });
     } on Object catch (exc) {
       if (!mounted) {
@@ -186,7 +227,7 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
     final String? sourceWav = widget.controller.aiUploadSourceWavPath;
     if (sourceWav == null) {
       setState(() {
-        _errorText = 'Record or import an audio track first.';
+        _errorText = 'Capture or import a track before running AI Master.';
       });
       return;
     }
@@ -232,7 +273,7 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
         rawBaseUrl: url,
         studioPin: pin,
         audioFilePath: sourceWav,
-        referenceFilePath: _referencePath,
+        referenceFilePath: _options.matchReference ? _referencePath : null,
         options: _options,
         cancelToken: token,
         onUploadProgress: (double prog) {
@@ -279,7 +320,7 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
             throw StateError(st.error ?? 'Colab GPU job failed.');
           }
           if (st.isCancelled) {
-            throw StateError('Job was cancelled on the Colab server.');
+            throw StateError('Job cancelled on server.');
           }
         } on DioException catch (exc) {
           if (_cancelledByUser || exc.type == DioExceptionType.cancel) {
@@ -378,394 +419,309 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final AtelierPalette pal = context.atelier;
-    final double bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final AtelierPalette p = context.atelier;
+    final bool hasTrack = widget.controller.aiUploadSourceWavPath != null;
 
-    return Container(
-      margin: EdgeInsets.only(bottom: bottomInset),
-      decoration: BoxDecoration(
-        color: pal.scaffoldBg,
-        borderRadius: const BorderRadius.vertical(
-          top: Radius.circular(AtelierRadius.sheet),
-        ),
-        border: Border(
-          top: BorderSide(color: pal.borderStrong, width: 1.0),
-        ),
-      ),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.88,
-        ),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: pal.borderStrong,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              _buildHeader(pal),
-              const SizedBox(height: 14),
-              _buildConnectionCard(pal),
-              const SizedBox(height: 12),
-              if (_errorText != null) ...<Widget>[
-                _buildErrorBox(pal, _errorText!),
-                const SizedBox(height: 12),
-              ],
-              if (_isRunning || _phase == _AiRunPhase.completed) ...<Widget>[
-                _buildProgressCard(pal),
-                const SizedBox(height: 14),
-              ] else ...<Widget>[
-                _buildReferenceCard(pal),
-                const SizedBox(height: 12),
-                _buildPipelineOptionsCard(pal),
-                const SizedBox(height: 16),
-              ],
-              _buildFooterActions(pal),
-            ],
-          ),
-        ),
+    return VelvetCard(
+      padding: const EdgeInsets.all(14),
+      highlighted: _isRunning || widget.controller.hasAiComparison,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _buildServerStrip(p),
+          if (_showConnectionEditor && !_isRunning) ...<Widget>[
+            const SizedBox(height: 10),
+            _buildInlineConnectionDrawer(p),
+          ],
+          if (_errorText != null) ...<Widget>[
+            const SizedBox(height: 10),
+            _buildErrorBox(p, _errorText!),
+          ],
+          const SizedBox(height: 12),
+          if (_isRunning) ...<Widget>[
+            _buildLiveStageProgress(p),
+          ] else ...<Widget>[
+            LiquidGoldButton(
+              label: widget.controller.hasAiComparison
+                  ? 'Re-Run Broadcast Reference AI Master'
+                  : 'Restore & Match Broadcast Reference',
+              icon: Icons.auto_fix_high_rounded,
+              onPressed: hasTrack && !widget.controller.isBusy
+                  ? () {
+                      unawaited(_startCloudRestoration());
+                    }
+                  : null,
+            ),
+            const SizedBox(height: 12),
+            _buildCleanControls(p),
+          ],
+        ],
       ),
     );
   }
 
-  Widget _buildHeader(AtelierPalette pal) {
+  Widget _buildServerStrip(AtelierPalette p) {
+    final bool healthy = _health?.healthy ?? false;
+    final String label = _checkingHealth
+        ? 'PROBING COLAB T4...'
+        : (healthy
+            ? 'T4 ONLINE · ${_health!.latencyMs} ms'
+            : (_urlController.text.trim().isEmpty
+                ? 'COLAB URL REQUIRED'
+                : 'T4 OFFLINE'));
+
     return Row(
       children: <Widget>[
-        const EditorialFeatureThumbnail(
-          asset: EditorialAsset.aiBroadcastMaster,
-          width: 58,
-          height: 44,
-          radius: 8,
+        EditorialStateBadge(
+          label: label,
+          tone: _checkingHealth
+              ? EditorialBadgeTone.warning
+              : (healthy
+                  ? EditorialBadgeTone.success
+                  : EditorialBadgeTone.neutral),
+          icon: healthy ? Icons.bolt_rounded : Icons.cloud_off_rounded,
         ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                'AI Broadcast Restore',
-                style: AtelierTypography.editorialHeadline(pal, size: 17.5),
+        const SizedBox(width: 8),
+        if (_health?.gpuName != null)
+          Expanded(
+            child: Text(
+              _health!.gpuName!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AtelierTypography.timecode(p, size: 10.5),
+            ),
+          )
+        else
+          const Spacer(),
+        if (!_isRunning)
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              unawaited(HapticFeedback.selectionClick());
+              setState(() {
+                _showConnectionEditor = !_showConnectionEditor;
+              });
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Text(
+                _showConnectionEditor ? 'Close URL' : 'Server URL',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: p.cyan,
+                ),
               ),
-              const SizedBox(height: 2),
-              Text(
-                '6-stage GPU restoration on Colab T4',
-                style: AtelierTypography.bodyMuted(pal, size: 11.5),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildInlineConnectionDrawer(AtelierPalette p) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: p.recessed,
+        borderRadius: BorderRadius.circular(AtelierRadius.control),
+        border: Border.all(color: p.hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          TextField(
+            controller: _urlController,
+            keyboardType: TextInputType.url,
+            style: AtelierTypography.meterValue(p, size: 12),
+            decoration: const InputDecoration(
+              labelText: 'Colab Cloudflare HTTPS URL',
+              hintText: 'https://xxxx.trycloudflare.com',
+              isDense: true,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: <Widget>[
+              SizedBox(
+                width: 104,
+                child: TextField(
+                  controller: _pinController,
+                  keyboardType: TextInputType.number,
+                  style: AtelierTypography.meterValue(p, size: 12),
+                  decoration: const InputDecoration(
+                    labelText: 'PIN',
+                    isDense: true,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: LiquidGoldButton(
+                  height: 40,
+                  secondary: true,
+                  label: _checkingHealth ? 'Pinging...' : 'Save & Ping T4',
+                  icon: Icons.sensors_rounded,
+                  onPressed: _checkingHealth
+                      ? null
+                      : () {
+                          unawaited(_pingServer());
+                        },
+                ),
               ),
             ],
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCleanControls(AtelierPalette p) {
+    final bool hasCustomRef = _referencePath != null;
+    final bool isReelsLufs = (_options.targetLufs - (-14.0)).abs() < 0.25;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        // 1. Loudness target (-16 LUFS Documentary / -14 LUFS Reels)
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    'Target Loudness',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: p.textPrimary,
+                    ),
+                  ),
+                  Text(
+                    '-1.0 dBTP True-Peak · 24-bit TPDF',
+                    style: AtelierTypography.timecode(p, size: 10.5),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(
+              width: 176,
+              child: SlidingSegmentedPill(
+                leftLabel: '-16 LUFS',
+                rightLabel: '-14 LUFS',
+                isRightSelected: isReelsLufs,
+                onChanged: (bool reels) {
+                  setState(() {
+                    _options = _options.copyWith(
+                      targetLufs: reels ? -14.0 : -16.0,
+                    );
+                  });
+                },
+              ),
+            ),
+          ],
         ),
-        IconButton(
-          tooltip: 'Close',
-          onPressed: _isRunning ? null : () => Navigator.of(context).pop(),
-          icon: Icon(Icons.close_rounded, color: pal.textSecondary),
+        const SizedBox(height: 10),
+        Divider(height: 1, color: p.hairline),
+        const SizedBox(height: 6),
+        // 2. Broadcast Reference Match toggle + Custom Reference Picker
+        _buildCompactSwitchRow(
+          p,
+          title: 'Broadcast Reference Match',
+          subtitle: hasCustomRef
+              ? 'Custom: ${path_pkg.basename(_referencePath!)}'
+              : 'Default: 30-band 48 kHz Studio Condenser LTAS',
+          value: _options.matchReference,
+          onChanged: (bool on) {
+            setState(() {
+              _options = _options.copyWith(matchReference: on);
+            });
+          },
+        ),
+        if (_options.matchReference) ...<Widget>[
+          StudioGoldSlider(
+            label: 'Match Strength',
+            subtitle: '±6.5 dB min-phase FIR clamp',
+            valueText: '${(_options.matchAlpha * 100).round()}%',
+            value: _options.matchAlpha,
+            min: 0.0,
+            max: 1.0,
+            defaultValue: 0.75,
+            onChanged: (double v) {
+              setState(() {
+                _options = _options.copyWith(matchAlpha: v);
+              });
+            },
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: <Widget>[
+              GoldPillChip(
+                label: hasCustomRef ? 'Change Custom Ref' : 'Custom Ref Audio',
+                icon: Icons.audio_file_outlined,
+                selected: hasCustomRef,
+                onTap: () {
+                  unawaited(_pickReferenceTrack());
+                },
+              ),
+              if (hasCustomRef) ...<Widget>[
+                const SizedBox(width: 8),
+                GoldPillChip(
+                  label: 'Use Built-In Profile',
+                  icon: Icons.restart_alt_rounded,
+                  selected: false,
+                  onTap: () {
+                    setState(() {
+                      _referencePath = null;
+                    });
+                  },
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 6),
+        ],
+        Divider(height: 1, color: p.hairline),
+        const SizedBox(height: 6),
+        // 3. De-Click & 48 kHz Air Super-Resolution toggle
+        _buildCompactSwitchRow(
+          p,
+          title: 'De-Click & 48 kHz Air Restore',
+          subtitle: 'Paul-L De-Click + Plosive Guard + MossFormer2_SR_48K',
+          value: _declickAndAirEnabled,
+          onChanged: (bool on) {
+            setState(() {
+              _options = _options.copyWith(skipDeclick: !on, skipSr: !on);
+            });
+          },
+        ),
+        _buildCompactSwitchRow(
+          p,
+          title: 'Apollo Codec Artifact Rescue',
+          subtitle: 'Enable for low-bitrate MP3 or WhatsApp voice notes',
+          value: _options.enableApollo,
+          onChanged: (bool on) {
+            setState(() {
+              _options = _options.copyWith(enableApollo: on);
+            });
+          },
         ),
       ],
     );
   }
 
-  Widget _buildConnectionCard(AtelierPalette pal) {
-    final bool healthy = _health?.healthy ?? false;
-    final String statusText = _checkingHealth
-        ? 'Checking Colab T4 tunnel...'
-        : (healthy
-            ? 'Connected (${_health!.latencyMs} ms) · ${_health!.gpuName ?? 'GPU'}'
-            : (_urlController.text.trim().isEmpty
-                ? 'Paste your Colab trycloudflare.com URL'
-                : 'Tunnel offline — tap Edit to update URL'));
-
-    return VelvetCard(
-      padding: const EdgeInsets.all(14),
-      highlighted: healthy,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: _checkingHealth
-                      ? pal.warningAmber
-                      : (healthy ? pal.safeEmerald : pal.recordCrimson),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  statusText,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: pal.textPrimary,
-                  ),
-                ),
-              ),
-              if (!_isRunning)
-                TextButton(
-                  onPressed: () {
-                    setState(() {
-                      _showConnectionEditor = !_showConnectionEditor;
-                    });
-                  },
-                  style: TextButton.styleFrom(
-                    foregroundColor:
-                        pal.isDark ? pal.goldBright : pal.crimsonAccent,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  child: Text(
-                    _showConnectionEditor ? 'Hide' : 'Edit',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          if (_showConnectionEditor && !_isRunning) ...<Widget>[
-            const SizedBox(height: 12),
-            TextField(
-              controller: _urlController,
-              keyboardType: TextInputType.url,
-              decoration: const InputDecoration(
-                labelText: 'Cloudflare Tunnel HTTPS URL',
-                hintText: 'https://xxxx.trycloudflare.com',
-                isDense: true,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: <Widget>[
-                SizedBox(
-                  width: 112,
-                  child: TextField(
-                    controller: _pinController,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Studio PIN',
-                      isDense: true,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _checkingHealth
-                        ? null
-                        : () {
-                            unawaited(_pingServer());
-                          },
-                    icon: const Icon(Icons.bolt_rounded, size: 17),
-                    label: const Text('Save & Test'),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildReferenceCard(AtelierPalette pal) {
-    final bool hasRef = _referencePath != null;
-    return VelvetCard(
-      padding: const EdgeInsets.all(14),
-      highlighted: hasRef,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      'Reference Voice Matching',
-                      style: AtelierTypography.cardTitle(pal),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      hasRef
-                          ? p.basename(_referencePath!)
-                          : 'Optional: match tonal curve via Silero VAD & FIR',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: hasRef ? pal.goldText : pal.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (hasRef)
-                IconButton(
-                  tooltip: 'Remove reference track',
-                  onPressed: () {
-                    setState(() {
-                      _referencePath = null;
-                    });
-                  },
-                  icon: Icon(
-                    Icons.close_rounded,
-                    size: 18,
-                    color: pal.textSecondary,
-                  ),
-                )
-              else
-                OutlinedButton.icon(
-                  onPressed: () {
-                    unawaited(_pickReferenceTrack());
-                  },
-                  icon: Icon(
-                    Icons.audio_file_outlined,
-                    size: 16,
-                    color: pal.isDark ? pal.goldMid : pal.crimsonAccent,
-                  ),
-                  label: const Text('Attach'),
-                ),
-            ],
-          ),
-          if (hasRef) ...<Widget>[
-            const SizedBox(height: 6),
-            StudioGoldSlider(
-              label: 'Match α',
-              subtitle: 'Tonal blend strength',
-              valueText: '${(_options.matchAlpha * 100).round()}%',
-              value: _options.matchAlpha,
-              min: 0.0,
-              max: 1.0,
-              defaultValue: 0.75,
-              onChanged: (double v) {
-                setState(() {
-                  _options = _options.copyWith(matchAlpha: v);
-                });
-              },
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPipelineOptionsCard(AtelierPalette pal) {
-    return VelvetCard(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            'Restoration Chain',
-            style: AtelierTypography.editorialHeadline(pal, size: 15.5),
-          ),
-          const SizedBox(height: 8),
-          _optionSwitch(
-            pal,
-            title: 'Surgical Mouth-Click & Plosive Removal',
-            subtitle: 'Stage 1: Paul-L + Silero VAD + adeclick > 2.2 kHz',
-            value: !_options.skipDeclick,
-            onChanged: (bool on) => setState(
-              () => _options = _options.copyWith(skipDeclick: !on),
-            ),
-          ),
-          Divider(height: 12, color: pal.borderSubtle),
-          _optionSwitch(
-            pal,
-            title: '48 kHz Air Super-Resolution',
-            subtitle: 'Stage 5: MossFormer2_SR_48K high-frequency detail',
-            value: !_options.skipSr,
-            onChanged: (bool on) => setState(
-              () => _options = _options.copyWith(skipSr: !on),
-            ),
-          ),
-          Divider(height: 12, color: pal.borderSubtle),
-          _optionSwitch(
-            pal,
-            title: 'Apollo Codec Artifact Rescue',
-            subtitle: 'Stage 3: Enable for compressed WhatsApp or MP3 clips',
-            value: _options.enableApollo,
-            onChanged: (bool on) => setState(
-              () => _options = _options.copyWith(enableApollo: on),
-            ),
-          ),
-          Divider(height: 18, color: pal.borderSubtle),
-          StudioGoldSlider(
-            label: 'Consonant Shield',
-            subtitle: 'Stage 2 high-frequency blend',
-            valueText: '${(_options.consonantMix * 100).round()}%',
-            value: _options.consonantMix,
-            min: 0.0,
-            max: 0.35,
-            defaultValue: 0.15,
-            onChanged: (double v) {
-              setState(() {
-                _options = _options.copyWith(consonantMix: v);
-              });
-            },
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: <Widget>[
-              Text(
-                'Target Loudness',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: pal.textPrimary,
-                ),
-              ),
-              const Spacer(),
-              GoldPillChip(
-                label: '-16 LUFS',
-                selected: (_options.targetLufs - (-16.0)).abs() < 0.2,
-                onTap: () => setState(
-                  () => _options = _options.copyWith(targetLufs: -16.0),
-                ),
-              ),
-              const SizedBox(width: 8),
-              GoldPillChip(
-                label: '-14 LUFS',
-                selected: (_options.targetLufs - (-14.0)).abs() < 0.2,
-                onTap: () => setState(
-                  () => _options = _options.copyWith(targetLufs: -14.0),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _optionSwitch(
-    AtelierPalette pal, {
+  Widget _buildCompactSwitchRow(
+    AtelierPalette p, {
     required String title,
     required String subtitle,
     required bool value,
     required ValueChanged<bool> onChanged,
   }) {
-    return Row(
-      children: <Widget>[
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 3),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: <Widget>[
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
@@ -774,214 +730,194 @@ class _AiRestorationSheetState extends State<AiRestorationSheet> {
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
-                    color: pal.textPrimary,
+                    color: p.textPrimary,
                   ),
                 ),
                 const SizedBox(height: 1),
                 Text(
                   subtitle,
-                  style: TextStyle(fontSize: 11, color: pal.textSecondary),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: p.textSecondary,
+                  ),
                 ),
               ],
             ),
           ),
-        ),
-        const SizedBox(width: 8),
-        Switch(
-          value: value,
-          onChanged: (bool next) {
-            unawaited(HapticFeedback.selectionClick());
-            onChanged(next);
-          },
-        ),
-      ],
+          const SizedBox(width: 8),
+          Switch(
+            value: value,
+            onChanged: (bool next) {
+              unawaited(HapticFeedback.selectionClick());
+              onChanged(next);
+            },
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _buildProgressCard(AtelierPalette pal) {
+  Widget _buildLiveStageProgress(AtelierPalette p) {
     final ColabJobStatus? st = _jobStatus;
-    final double barProgress = switch (_phase) {
-      _AiRunPhase.uploading => _transferProgress * 0.15,
-      _AiRunPhase.polling =>
-        0.15 + ((st?.progressPercent ?? 0) / 100.0) * 0.75,
-      _AiRunPhase.downloading => 0.90 + _transferProgress * 0.10,
-      _AiRunPhase.completed => 1.0,
-      _ => 0.0,
+    final int pct = switch (_phase) {
+      _AiRunPhase.uploading => (_transferProgress * 100).round(),
+      _AiRunPhase.downloading => (_transferProgress * 100).round(),
+      _AiRunPhase.polling => st?.progressPercent ?? 5,
+      _ => 100,
+    };
+
+    final String activeModel = switch (_phase) {
+      _AiRunPhase.uploading => 'HTTPS Multipart Stream → Colab T4',
+      _AiRunPhase.downloading => 'Downloading 48 kHz 24-bit WAV Master',
+      _AiRunPhase.polling => st?.activeEngine ?? 'MossFormer2_SE_48K',
+      _ => 'BroadcastMaster_48K_24bit',
     };
 
     final String phaseHeadline = switch (_phase) {
-      _AiRunPhase.uploading =>
-        'Uploading 48 kHz take (${(_transferProgress * 100).round()}%)',
-      _AiRunPhase.polling => st?.currentStageLabel.isNotEmpty == true
-          ? st!.currentStageLabel
-          : 'Queued on Colab T4 GPU...',
-      _AiRunPhase.downloading =>
-        'Downloading 48 kHz Broadcast Master (${(_transferProgress * 100).round()}%)',
-      _AiRunPhase.completed => 'AI Broadcast Master loaded in Studio Stage',
-      _ => '',
+      _AiRunPhase.uploading => 'Uploading source track...',
+      _AiRunPhase.downloading => 'Fetching mastered 24-bit WAV...',
+      _AiRunPhase.polling =>
+        st?.currentStageLabel ?? 'Running neural GPU restoration...',
+      _ => 'Broadcast Master Ready',
     };
 
-    return VelvetCard(
-      highlighted: true,
-      padding: const EdgeInsets.all(16),
+    final Set<String> doneKeys = st?.completedStages ?? const <String>{};
+    final String currentKey = st?.currentStage ?? '';
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: p.recessed,
+        borderRadius: BorderRadius.circular(AtelierRadius.control),
+        border: Border.all(color: p.cyan.withValues(alpha: 0.45)),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Row(
             children: <Widget>[
-              Expanded(
-                child: Text(
-                  phaseHeadline,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: _phase == _AiRunPhase.completed
-                        ? pal.safeEmerald
-                        : pal.textPrimary,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
               EditorialStateBadge(
-                label: '${(barProgress * 100).round()}%',
-                tone: _phase == _AiRunPhase.completed
-                    ? EditorialBadgeTone.success
-                    : EditorialBadgeTone.active,
+                label: activeModel,
+                tone: EditorialBadgeTone.active,
+                icon: Icons.memory_rounded,
+              ),
+              const Spacer(),
+              Text(
+                '$pct%',
+                style: AtelierTypography.meterValue(
+                  p,
+                  size: 13.0,
+                  color: p.cyan,
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
+          Text(
+            phaseHeadline,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12.0,
+              fontWeight: FontWeight.w600,
+              color: p.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 8),
           ClipRRect(
             borderRadius: BorderRadius.circular(3),
             child: LinearProgressIndicator(
-              value: barProgress.clamp(0.0, 1.0),
-              minHeight: 5,
-              backgroundColor: pal.surfacePressed,
-              valueColor: AlwaysStoppedAnimation<Color>(
-                _phase == _AiRunPhase.completed
-                    ? pal.safeEmerald
-                    : pal.crimsonAccent,
+              minHeight: 4,
+              value: (pct / 100.0).clamp(0.02, 1.0),
+              backgroundColor: p.panel,
+              valueColor: AlwaysStoppedAnimation<Color>(p.cyan),
+            ),
+          ),
+          const SizedBox(height: 10),
+          for (final (String key, String title, String defaultEngine)
+              in _pipelineStages)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2.5),
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    doneKeys.contains(key)
+                        ? Icons.check_circle_rounded
+                        : (currentKey == key
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.circle_outlined),
+                    size: 13,
+                    color: doneKeys.contains(key)
+                        ? p.safeEmerald
+                        : (currentKey == key ? p.cyan : p.textMuted),
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.0,
+                        fontWeight: currentKey == key
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: currentKey == key
+                            ? p.textPrimary
+                            : p.textSecondary,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    st?.stageEngines[key] ?? defaultEngine,
+                    maxLines: 1,
+                    style: AtelierTypography.timecode(p, size: 9.5),
+                  ),
+                ],
               ),
             ),
-          ),
-          const SizedBox(height: 14),
-          for (final (String key, String label, String desc) in _pipelineStages)
-            _buildStageRow(pal, key: key, label: label, desc: desc, st: st),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildStageRow(
-    AtelierPalette pal, {
-    required String key,
-    required String label,
-    required String desc,
-    required ColabJobStatus? st,
-  }) {
-    final bool done = _phase == _AiRunPhase.completed ||
-        _phase == _AiRunPhase.downloading ||
-        (st?.completedStages.contains(key) ?? false);
-    final bool active =
-        _phase == _AiRunPhase.polling && st?.currentStage == key && !done;
-
-    final Color iconColor = done
-        ? pal.safeEmerald
-        : (active
-            ? (pal.isDark ? pal.goldMid : pal.crimsonAccent)
-            : pal.textMuted);
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4.5),
-      child: Row(
-        children: <Widget>[
-          Icon(
-            done
-                ? Icons.check_circle_rounded
-                : (active
-                    ? Icons.motion_photos_on_rounded
-                    : Icons.radio_button_unchecked_rounded),
-            size: 16,
-            color: iconColor,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: active || done ? FontWeight.w700 : FontWeight.w500,
-                color: active || done ? pal.textPrimary : pal.textSecondary,
-              ),
-            ),
-          ),
-          Flexible(
-            child: Text(
-              desc,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.end,
-              style: TextStyle(fontSize: 10.5, color: pal.textMuted),
-            ),
+          const SizedBox(height: 10),
+          LiquidGoldButton(
+            height: 38,
+            danger: true,
+            label: 'Cancel GPU Job',
+            icon: Icons.stop_rounded,
+            onPressed: () {
+              unawaited(_cancelActiveJob());
+            },
           ),
         ],
       ),
     );
   }
 
-  Widget _buildErrorBox(AtelierPalette pal, String msg) {
+  Widget _buildErrorBox(AtelierPalette p, String message) {
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: pal.dangerSoft,
-        borderRadius: BorderRadius.circular(AtelierRadius.control),
-        border: Border.all(color: pal.recordCrimson.withValues(alpha: 0.55)),
+        color: p.dangerSoft,
+        borderRadius: BorderRadius.circular(AtelierRadius.chip),
+        border: Border.all(color: p.recordRed.withValues(alpha: 0.65)),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Icon(Icons.error_outline_rounded, color: pal.recordCrimson, size: 18),
+          Icon(Icons.warning_amber_rounded, size: 16, color: p.recordRed),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              msg,
-              style: TextStyle(fontSize: 12, color: pal.textPrimary),
+              message,
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.35,
+                color: p.textPrimary,
+              ),
             ),
           ),
         ],
       ),
-    );
-  }
-
-  Widget _buildFooterActions(AtelierPalette pal) {
-    if (_phase == _AiRunPhase.completed) {
-      return LiquidGoldButton(
-        label: 'Audition AI Master in Stage',
-        icon: Icons.headphones_rounded,
-        onPressed: () => Navigator.of(context).pop(),
-      );
-    }
-
-    if (_isRunning) {
-      return OutlinedButton.icon(
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size(0, 46),
-          foregroundColor: pal.recordCrimson,
-          side: BorderSide(color: pal.recordCrimson.withValues(alpha: 0.65)),
-        ),
-        onPressed: () {
-          unawaited(_cancelActiveJob());
-        },
-        icon: const Icon(Icons.stop_circle_outlined, size: 19),
-        label: const Text('Cancel GPU Job'),
-      );
-    }
-
-    return LiquidGoldButton(
-      label: 'Restore on Colab T4 GPU',
-      icon: Icons.auto_fix_high_rounded,
-      onPressed: () {
-        unawaited(_startCloudRestoration());
-      },
     );
   }
 }

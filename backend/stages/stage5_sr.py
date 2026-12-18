@@ -2,6 +2,10 @@
 
 Restores crisp 12–20 kHz studio microphone air lost by phone MEMS capsules or
 neural denoising, executed in an isolated GPU subprocess (`16 s / 2 s` OLA).
+
+STRICT AI MODE (`strict_ai=True` default):
+Never silently falls back to basic EQ high-shelf filters when `ClearVoice` or
+`MossFormer2_SR_48K` fails to import or run.
 """
 
 from __future__ import annotations
@@ -27,7 +31,7 @@ except ImportError:
 
 
 def _studio_air_shelf_fallback(chunk: np.ndarray, sr: int) -> np.ndarray:
-    """Clean +1.5 dB 10 kHz high-shelf air restoration fallback for CPU test runs."""
+    """Explicit opt-in only (`--allow-dsp-fallback`) +1.5 dB 10 kHz air shelf."""
     f0 = 10_000.0
     a = 10.0 ** (1.5 / 40.0)
     w0 = 2.0 * np.pi * f0 / sr
@@ -57,16 +61,18 @@ def run_stage5_sr(
     *,
     chunk_sec: float = 16.0,
     overlap_sec: float = 2.0,
+    strict_ai: bool = True,
 ) -> dict[str, Any]:
     audio, sr = read_audio(input_path, target_sr=48_000, mono=False)
-    engine_used = "fallback_air_shelf"
+    engine_used = "MossFormer2_SR_48K"
+    device_used = "cpu"
 
     try:
         import torch  # type: ignore
         from clearvoice import ClearVoice  # type: ignore
 
+        device_used = "cuda" if torch.cuda.is_available() else "cpu"
         cv = ClearVoice(task="speech_super_resolution", model_names=["MossFormer2_SR_48K"])
-        engine_used = "MossFormer2_SR_48K"
 
         def _process_sr_chunk(chunk: np.ndarray) -> np.ndarray:
             with tempfile.TemporaryDirectory() as td:
@@ -90,7 +96,13 @@ def run_stage5_sr(
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-    except ImportError:
+    except Exception as exc:
+        if strict_ai:
+            raise RuntimeError(
+                f"STRICT_AI [Stage 5 MossFormer2_SR_48K] failed to load or execute: "
+                f"{type(exc).__name__}: {exc}"
+            ) from exc
+        engine_used = "AirShelf_ExplicitFallback"
         out = process_with_ola(
             audio,
             sr,
@@ -103,6 +115,8 @@ def run_stage5_sr(
     return {
         "stage": "stage5_sr",
         "engine": engine_used,
+        "device": device_used,
+        "strict_ai": strict_ai,
         "frames": int(out.shape[0]),
         "channels": int(out.shape[1]),
     }
@@ -114,6 +128,7 @@ def main() -> None:
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--chunk-sec", type=float, default=16.0)
     parser.add_argument("--overlap-sec", type=float, default=2.0)
+    parser.add_argument("--allow-dsp-fallback", action="store_true")
     parser.add_argument("--metrics-json", type=Path, default=None)
     args = parser.parse_args()
 
@@ -122,6 +137,7 @@ def main() -> None:
         args.output,
         chunk_sec=args.chunk_sec,
         overlap_sec=args.overlap_sec,
+        strict_ai=not args.allow_dsp_fallback,
     )
     if args.metrics_json:
         args.metrics_json.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
